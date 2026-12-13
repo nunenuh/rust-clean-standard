@@ -1,7 +1,7 @@
-//! Tags: the example of a SMALL module, one file per layer (ADR-0009). Compare with `notes`,
-//! where each layer has grown into a folder. Same layers, same rules.
+//! Tags: a SMALL module, one file per layer (ADR-0009). Plain CRUD with a uniqueness rule.
+//! Also answers the notes module's "do these tags exist?" through wiring (ADR-0011).
 //!
-//! `POST /v1/tags`, `GET /v1/tags`.
+//! `POST /v1/tags`, `GET /v1/tags?limit=`.
 
 mod apiv1;
 mod domain;

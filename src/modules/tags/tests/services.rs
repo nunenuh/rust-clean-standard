@@ -1,19 +1,21 @@
 use super::fixtures::now;
-use crate::modules::tags::domain::{Color, TagsError};
-use crate::modules::tags::services::{self, MAX_NAME};
+use crate::modules::tags::domain::{Color, TagRejection};
+use crate::modules::tags::services::{self, MAX_PAGE};
 
 #[test]
-fn normalises_name_and_defaults_color() {
-    let tag = services::new_tag("  Rust-2024 ", None, now()).unwrap();
-    assert_eq!(tag.name, "rust-2024");
+fn new_tag_defaults_color_and_stamps_time() {
+    let tag = services::new_tag("Rust", None, now()).unwrap();
+    assert_eq!(tag.name.as_str(), "rust");
     assert_eq!(tag.color, Color::Gray);
     assert_eq!(tag.created_at, now());
 }
 
 #[test]
-fn refuses_bad_names() {
-    for name in ["", "  ", "has space", "émoji", &"a".repeat(MAX_NAME + 1)] {
-        let err = services::new_tag(name, None, now()).unwrap_err();
-        assert!(matches!(err, TagsError::Invalid(_)), "{name:?}");
-    }
+fn page_size_defaults_caps_and_refuses_zero() {
+    assert_eq!(services::page_size(None).unwrap(), 50);
+    assert_eq!(services::page_size(Some(10_000)).unwrap(), MAX_PAGE);
+    assert_eq!(
+        services::page_size(Some(0)).unwrap_err(),
+        TagRejection::LimitZero
+    );
 }

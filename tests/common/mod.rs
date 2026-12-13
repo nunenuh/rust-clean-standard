@@ -1,12 +1,15 @@
-//! Test rig: a fresh, migrated database per test.
+//! Test rig: a fresh, migrated database per test, dropped even when the test fails, and
+//! the full api on top of it with a fixed clock, sequential ids and a known token.
 //!
-//! `APP_TEST_DATABASE_URL` is an admin URL on a LOCAL Postgres (`docker compose up -d db`),
-//! e.g. `postgres://postgres@localhost:5432/postgres`. Each test creates and drops its own
-//! `app_test_*` database; nothing shared is truncated. Any host that is not local is refused.
-#![allow(dead_code)]
+//! `APP_TEST_DATABASE_URL` is an admin URL on a LOCAL Postgres (`make test` starts one),
+//! e.g. `postgres://postgres@localhost:5432/postgres`. Any other host is refused, except
+//! `postgres`, the service name CI uses.
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -16,11 +19,17 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::Value;
 use tower::ServiceExt;
 
-use app::modules::{notes, tags};
-use app::router::{self, Modules};
+use app::modules::health::Probe;
+use app::router::{self, DbProbe, Edge, Modules};
 use app::shared::clock::FixedClock;
+use app::shared::error::InfraError;
+use app::shared::http::auth::ApiTokens;
+use app::shared::http::stack::HttpLimits;
+use app::shared::ids::SequentialIds;
 
-const LOCAL_HOSTS: [&str; 5] = ["localhost", "127.0.0.1", "::1", "db", "postgres"];
+const LOCAL_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "::1", "postgres"];
+pub const TOKEN: &str = "test-token-0123456789";
+pub const BODY_LIMIT: usize = 4096;
 
 fn host_of(url: &str) -> String {
     let rest = url.split("://").nth(1).unwrap_or(url);
@@ -32,7 +41,8 @@ fn host_of(url: &str) -> String {
     }
 }
 
-fn local_url(var: &str) -> String {
+fn admin_url() -> String {
+    let var = "APP_TEST_DATABASE_URL";
     let url = std::env::var(var)
         .unwrap_or_else(|_| panic!("{var} is not set: run `make test` or see tests/common/mod.rs"));
     let host = host_of(&url);
@@ -45,29 +55,35 @@ fn local_url(var: &str) -> String {
 
 pub struct TestDb {
     pub db: DatabaseConnection,
-    admin: DatabaseConnection,
+    admin_url: String,
     name: String,
 }
 
 impl TestDb {
     pub async fn new() -> Self {
-        let admin_url = local_url("APP_TEST_DATABASE_URL");
-        let admin = app::dbase::connect(&admin_url)
+        let admin_url = admin_url();
+        let admin = app::dbase::connect_url(&admin_url)
             .await
             .expect("connect admin db");
+        #[allow(clippy::disallowed_methods)] // test-only random name
         let name = format!("app_test_{}", uuid::Uuid::new_v4().simple());
         admin
             .execute_unprepared(&format!("CREATE DATABASE {name}"))
             .await
             .expect("create test db");
+        let _ = admin.close().await;
         let (base, _) = admin_url
             .rsplit_once('/')
             .expect("admin url has a database");
-        let db = app::dbase::connect(&format!("{base}/{name}"))
+        let db = app::dbase::connect_url(&format!("{base}/{name}"))
             .await
             .expect("connect test db");
         app::dbase::migrate(&db).await.expect("migrate test db");
-        Self { db, admin, name }
+        Self {
+            db,
+            admin_url,
+            name,
+        }
     }
 
     pub async fn count(&self, sql: &str) -> i64 {
@@ -80,30 +96,59 @@ impl TestDb {
         row.try_get_by_index::<i64>(0).expect("i64 column")
     }
 
-    pub async fn drop(self) {
-        let _ = self.db.close().await;
-        let _ = self
-            .admin
-            .execute_unprepared(&format!(
-                "DROP DATABASE IF EXISTS {} WITH (FORCE)",
-                self.name
-            ))
-            .await;
+    pub async fn execute(&self, sql: &str) {
+        self.db.execute_unprepared(sql).await.expect("execute");
     }
 }
 
-/// The full api on this test's database, with the clock fixed at 2026-12-13T09:00:00Z.
-pub fn app(db: &TestDb) -> Router {
-    let clock = Arc::new(FixedClock(
-        Utc.with_ymd_and_hms(2026, 12, 13, 9, 0, 0).unwrap(),
-    ));
-    router::api(
-        "test".into(),
-        Modules {
-            notes: notes::NotesUseCase::new(notes::NotesStore::new(db.db.clone()), clock.clone()),
-            tags: tags::TagsUseCase::new(tags::TagsStore::new(db.db.clone()), clock),
+/// Drops the database on a thread of its own, so it runs even after a failed assert.
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        let (url, name) = (self.admin_url.clone(), self.name.clone());
+        let _ = std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async {
+                if let Ok(admin) = app::dbase::connect_url(&url).await {
+                    let _ = admin
+                        .execute_unprepared(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+                        .await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
+pub fn edge(db: &TestDb) -> Edge {
+    Edge {
+        version: "test".into(),
+        limits: HttpLimits {
+            request_timeout: Duration::from_secs(10),
+            body_limit_bytes: BODY_LIMIT,
         },
-    )
+        tokens: ApiTokens::parse(&format!("tester:{TOKEN}")).unwrap(),
+        probe: Arc::new(DbProbe(db.db.clone())),
+    }
+}
+
+pub fn fixed_clock() -> Arc<FixedClock> {
+    Arc::new(FixedClock(
+        Utc.with_ymd_and_hms(2026, 12, 13, 9, 0, 0).unwrap(),
+    ))
+}
+
+pub fn modules(db: &TestDb) -> Modules {
+    router::modules(&db.db, fixed_clock(), Arc::new(SequentialIds::default()))
+}
+
+/// The full api on this test's database.
+pub fn app(db: &TestDb) -> Router {
+    router::api(edge(db), modules(db))
 }
 
 /// Sends one request; returns the status and the JSON body (Null if not JSON).
@@ -115,14 +160,41 @@ pub async fn call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
 }
 
 pub fn post(uri: &str, body: Value) -> Request<Body> {
+    post_raw(uri, body.to_string())
+}
+
+pub fn post_raw(uri: &str, body: String) -> Request<Body> {
     Request::post(uri)
         .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .body(Body::from(body))
         .unwrap()
 }
 
 pub fn get(uri: &str) -> Request<Body> {
-    Request::get(uri).body(Body::empty()).unwrap()
+    Request::get(uri)
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// A port fake that always fails, to test the infrastructure-error path.
+pub struct BrokenTagDirectory;
+
+#[async_trait]
+impl app::modules::notes::TagDirectory for BrokenTagDirectory {
+    async fn missing(&self, _: &[String]) -> Result<Vec<String>, InfraError> {
+        Err(InfraError::msg("tags service down"))
+    }
+}
+
+pub struct AlwaysReady;
+
+#[async_trait]
+impl Probe for AlwaysReady {
+    async fn ready(&self) -> Result<(), InfraError> {
+        Ok(())
+    }
 }
 
 #[test]

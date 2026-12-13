@@ -14,6 +14,8 @@ pub struct CreateNoteRequest {
     body: String,
     #[serde(default)]
     visibility: Option<Visibility>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 impl From<CreateNoteRequest> for NewNote {
@@ -22,6 +24,7 @@ impl From<CreateNoteRequest> for NewNote {
             title: r.title,
             body: r.body,
             visibility: r.visibility,
+            tags: r.tags,
         }
     }
 }
@@ -30,6 +33,8 @@ impl From<CreateNoteRequest> for NewNote {
 pub struct ListParams {
     #[serde(default)]
     pub limit: Option<u64>,
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -38,16 +43,20 @@ pub struct NoteResponse {
     title: String,
     body: String,
     visibility: Visibility,
+    tags: Vec<String>,
+    created_by: String,
     created_at: DateTime<Utc>,
 }
 
 impl From<Note> for NoteResponse {
     fn from(n: Note) -> Self {
         NoteResponse {
-            id: n.id,
-            title: n.title,
-            body: n.body,
+            id: n.id.as_uuid(),
+            title: n.title.as_str().to_string(),
+            body: n.body.as_str().to_string(),
             visibility: n.visibility,
+            tags: n.tags.iter().map(|t| t.as_str().to_string()).collect(),
+            created_by: n.created_by.as_str().to_string(),
             created_at: n.created_at,
         }
     }

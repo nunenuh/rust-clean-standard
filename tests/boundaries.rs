@@ -1,44 +1,62 @@
-//! Imports only point down (ADR-0004), checked on every file under `src/`.
+//! Architecture rules, checked on every production file under `src/` (ADR-0004, ADR-0009,
+//! ADR-0011). Files are parsed with `syn`, so comments, strings and formatting cannot hide
+//! or fake an import; nested `use` groups are walked item by item; paths are checked
+//! wherever they appear (imports, expressions, types, macro bodies).
 //!
-//! Between top-level folders: `modules` → `shared` → `platform`, with `dbase` beside them.
-//! A module never imports another module, and only reaches `dbase` from its `repositories/`.
-//! Inside a module: `apiv1` → `usecase` → `services` → `repositories` / `sources`, and every
-//! layer may use `domain`. `domain` is pure: it uses only itself and `shared`, no axum, no SeaORM.
-//! A layer is a file (`usecase.rs`) in a small module and a folder (`usecase/`) once it grows.
-//! Only `dbase/` and a module's `repositories/` use SeaORM.
+//! Between top-level folders: wiring (`main`, `lib`, `router`) may use anything;
+//! `modules` → `shared` → `platform`, `dbase` → `platform`. A module never imports another
+//! module, and reaches `dbase` only from its `repositories`, only `dbase::entity::<itself>`.
 //!
-//! Rust's visibility rules keep a module's private parts private; they cannot stop an upward
-//! `use crate::...`, which is what this test is for. Test code (`#[cfg(test)]` blocks and `tests/` folders under `src/`) is not checked.
+//! Inside a module (`modules/<m>/<layer>[.rs|/]`):
+//! - layers are a closed set: `apiv1`, `usecase`, `services`, `repositories`, `sources`,
+//!   `domain` (and `tests`, the unit-test folder). Any other file name fails.
+//! - `apiv1` → `usecase` → `services` / `repositories` / `sources`; every layer → `domain`.
+//! - `domain` uses only itself and `shared` (not `shared::http`). `services` uses only
+//!   `domain`, itself and `shared` (not `shared::http`). Both: no `platform`, no I/O crates.
+//! - A layer never imports its module's root (`crate::modules::<m>::X`): go through the layer.
+//!
+//! Crates per layer: SeaORM only in `dbase` and `repositories`; axum never in `usecase`,
+//! `services`, `domain`, `repositories`, `sources`.
+//!
+//! Banned everywhere in `src/`: renaming a crate-internal path with `as`, `extern crate`,
+//! `#[path]`, `include!`, and `#[cfg(test)]` anywhere except on `mod tests;`.
+//! Unit-test folders are skipped only when their parent declares `#[cfg(test)] mod tests;`.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use proc_macro2::{TokenStream, TokenTree};
+use syn::visit::Visit;
+
+// ---------------------------------------------------------------- where a path points
 
 #[derive(Debug, Clone, PartialEq)]
 enum Home {
-    /// main.rs, lib.rs, router.rs: the wiring, may use anything.
+    /// main.rs, lib.rs, router.rs: wiring, may use anything.
     Root,
     Platform,
     Dbase,
     Shared,
-    /// modules/mod.rs: declares the modules.
+    /// modules/mod.rs
     Modules,
     Module {
         name: String,
         part: String,
     },
+    /// Something not under src/ that we know (should not happen for internal paths).
+    Other(String),
 }
 
-/// Rank of a layer inside a module; a file may only use a higher rank or its own part.
-/// Not ranked: `domain` (checked on its own) and the module's `mod.rs`.
-fn rank(part: &str) -> Option<u8> {
-    match part {
-        "apiv1" | "consumer" => Some(0),
-        "usecase" => Some(1),
-        "services" => Some(2),
-        "repositories" | "sources" => Some(3),
-        _ => None,
-    }
-}
+const LAYERS: [&str; 6] = [
+    "apiv1",
+    "usecase",
+    "services",
+    "repositories",
+    "sources",
+    "domain",
+];
 
 fn home_of(path: &[String]) -> Home {
     match path.first().map(String::as_str) {
@@ -53,11 +71,11 @@ fn home_of(path: &[String]) -> Home {
                 part: path.get(2).cloned().unwrap_or_default(),
             },
         },
-        Some(_) => Home::Root,
+        Some(other) => Home::Other(other.to_string()),
     }
 }
 
-/// Rust module path of a file under `src/`: `modules/health/apiv1.rs` → [modules, health, apiv1].
+/// `modules/notes/apiv1/handler.rs` → [modules, notes, apiv1, handler].
 fn module_path(rel: &str) -> Vec<String> {
     let mut parts: Vec<String> = rel
         .trim_end_matches(".rs")
@@ -73,137 +91,39 @@ fn module_path(rel: &str) -> Vec<String> {
     parts
 }
 
-fn is_ident(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-fn read_ident(code: &[u8], mut j: usize) -> (String, usize) {
-    let start = j;
-    while j < code.len() && is_ident(code[j]) {
-        j += 1;
-    }
-    (String::from_utf8_lossy(&code[start..j]).into_owned(), j)
-}
-
-/// Every `crate::...` / `super::...` path in `code`, resolved to an absolute module path.
-/// `use crate::{a::b, c}` yields [a, b] and [c].
-fn references(file_module: &[String], code: &str) -> Vec<Vec<String>> {
-    let b = code.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let boundary = i == 0 || !is_ident(b[i - 1]);
-        let is_crate = b[i..].starts_with(b"crate::");
-        let is_super = b[i..].starts_with(b"super::");
-        if !(boundary && (is_crate || is_super)) {
-            i += 1;
-            continue;
-        }
-        let mut base: Vec<String> = if is_crate {
-            i += 7;
-            Vec::new()
-        } else {
-            let mut base = file_module.to_vec();
-            while b[i..].starts_with(b"super::") {
-                base.pop();
-                i += 7;
-            }
-            base
-        };
-        loop {
-            if b.get(i) == Some(&b'{') {
-                let mut depth = 0;
-                let mut item_start = i + 1;
-                let mut j = i;
-                while j < b.len() {
-                    match b[j] {
-                        b'{' => depth += 1,
-                        b'}' | b',' if depth == 1 => {
-                            let item = code[item_start..j].trim();
-                            let (first, _) = read_ident(item.as_bytes(), 0);
-                            if !first.is_empty() && first != "self" {
-                                let mut path = base.clone();
-                                path.push(first);
-                                out.push(path);
-                            }
-                            item_start = j + 1;
-                            if b[j] == b'}' {
-                                break;
-                            }
-                        }
-                        b'}' => depth -= 1,
-                        _ => {}
-                    }
-                    j += 1;
-                }
-                i = j;
-                break;
-            }
-            let (ident, j) = read_ident(b, i);
-            if ident.is_empty() {
-                out.push(base.clone());
-                break;
-            }
-            base.push(ident);
-            i = j;
-            if b[i..].starts_with(b"::") {
-                i += 2;
-            } else {
-                out.push(base.clone());
-                break;
-            }
-        }
-    }
-    out
-}
-
-fn uses_sea_orm(code: &str) -> bool {
-    let b = code.as_bytes();
-    (0..b.len()).any(|i| {
-        (i == 0 || !is_ident(b[i - 1]))
-            && (b[i..].starts_with(b"sea_orm::") || b[i..].starts_with(b"sea_orm_migration::"))
-    })
-}
-
-/// Code without comments and without test code.
-fn production_code(source: &str) -> String {
-    let source = source.split("#[cfg(test)]").next().unwrap_or("");
-    source
-        .lines()
-        .map(|line| match line.find("//") {
-            Some(at) => &line[..at],
-            None => line,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn module_name(home: &Home) -> String {
-    match home {
-        Home::Module { name, .. } => name.clone(),
-        _ => String::new(),
+fn rank(part: &str) -> Option<u8> {
+    match part {
+        "apiv1" => Some(0),
+        "usecase" => Some(1),
+        "services" | "repositories" | "sources" => Some(2),
+        _ => None,
     }
 }
 
-fn uses_axum(code: &str) -> bool {
-    let b = code.as_bytes();
-    (0..b.len()).any(|i| (i == 0 || !is_ident(b[i - 1])) && b[i..].starts_with(b"axum::"))
+fn is_pure(part: &str) -> bool {
+    part == "domain" || part == "services"
 }
 
-fn check(from: &Home, to: &Home) -> Result<(), String> {
+// ---------------------------------------------------------------- rules
+
+fn check_internal(from: &Home, target: &[String]) -> Result<(), String> {
     use Home::*;
-    let ok = match (from, to) {
+    let to = home_of(target);
+    let ok = match (from, &to) {
         (Root, _) => true,
         (Platform, Platform) => true,
-        (Dbase, Dbase) => true,
+        (Dbase, Dbase | Platform) => true,
         (Shared, Shared | Platform) => true,
         (Modules, Module { .. } | Modules) => true,
-        (Module { part, .. }, Shared) if part == "domain" => true,
-        (Module { part, .. }, _) if part == "domain" => {
-            matches!(to, Module { name, part: p } if *name == module_name(from) && p == "domain")
+        (Module { part, .. }, Platform) => !is_pure(part),
+        (Module { part, .. }, Shared) => {
+            !(is_pure(part) && target.get(1).map(String::as_str) == Some("http"))
         }
-        (Module { .. }, Platform | Shared) => true,
-        (Module { part, .. }, Dbase) => part == "repositories",
+        (Module { name, part }, Dbase) => {
+            part == "repositories"
+                && target.get(1).map(String::as_str) == Some("entity")
+                && target.get(2) == Some(name)
+        }
         (
             Module {
                 name: a,
@@ -213,60 +133,313 @@ fn check(from: &Home, to: &Home) -> Result<(), String> {
                 name: b,
                 part: to_part,
             },
-        ) => {
-            a == b
-                && (from_part == to_part
-                    || match (rank(from_part), rank(to_part)) {
-                        (_, None) => true,
-                        (None, Some(_)) => true,
-                        (Some(f), Some(t)) => t > f,
-                    })
-        }
+        ) => a == b && module_internal(from_part, to_part),
         _ => false,
     };
     if ok {
         Ok(())
     } else {
-        Err(format!("{from:?} may not use {to:?}"))
+        Err(format!("{from:?} may not use {}", target.join("::")))
     }
 }
 
-/// Unit tests live in a `tests/` folder inside the module they test (`#[cfg(test)] mod tests;`),
-/// tokio style. Like `#[cfg(test)]` blocks, they are test code and are not checked.
-fn is_test_file(rel: &str) -> bool {
-    rel.split('/').any(|part| part == "tests")
+fn module_internal(from: &str, to: &str) -> bool {
+    if from.is_empty() {
+        return true; // the module's mod.rs wires its own layers
+    }
+    if to.is_empty() || to == "tests" {
+        return false; // never through the root re-exports, never into test code
+    }
+    if from == to || to == "domain" {
+        return true;
+    }
+    match from {
+        "domain" => false,
+        "services" => false, // pure: only domain and itself
+        _ => matches!((rank(from), rank(to)), (Some(f), Some(t)) if t > f),
+    }
 }
+
+/// Crates a layer may not name at all.
+fn check_external(from: &Home, krate: &str, rest: &[String]) -> Result<(), String> {
+    let seaorm = matches!(krate, "sea_orm" | "sea_orm_migration" | "sqlx");
+    let web = matches!(krate, "axum" | "tower" | "tower_http" | "hyper");
+    let io = matches!(krate, "tokio" | "reqwest")
+        || (krate == "std"
+            && matches!(
+                rest.first().map(String::as_str),
+                Some("fs" | "net" | "process" | "env" | "thread")
+            ));
+    let bad = match from {
+        Home::Root | Home::Dbase | Home::Other(_) => false,
+        Home::Platform | Home::Shared | Home::Modules => seaorm,
+        Home::Module { part, .. } => match part.as_str() {
+            "" | "tests" => seaorm,
+            "apiv1" => seaorm,
+            "usecase" => seaorm || web,
+            "repositories" => web,
+            "sources" => seaorm || web,
+            "services" | "domain" => seaorm || web || io,
+            _ => false,
+        },
+    };
+    if bad {
+        Err(format!("{from:?} may not use crate `{krate}`"))
+    } else {
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- collecting paths
+
+#[derive(Default)]
+struct Found {
+    /// (resolved internal path)
+    internal: Vec<Vec<String>>,
+    /// (crate name, rest)
+    external: Vec<(String, Vec<String>)>,
+    banned: Vec<String>,
+    cfg_test_total: usize,
+    cfg_test_on_mod_tests: usize,
+}
+
+struct Collector<'a> {
+    file: &'a [String],
+    children: BTreeSet<String>,
+    found: Found,
+}
+
+impl Collector<'_> {
+    /// Resolves a path starting at `segs[0]`; `in_use` means uniform-path rules apply.
+    fn resolve(&mut self, segs: &[String], in_use: bool) -> Option<Vec<String>> {
+        let first = segs.first()?.as_str();
+        match first {
+            "crate" => Some(segs[1..].to_vec()),
+            "super" => {
+                let mut base = self.file.to_vec();
+                let mut i = 0;
+                while segs.get(i).map(String::as_str) == Some("super") {
+                    base.pop();
+                    i += 1;
+                }
+                base.extend_from_slice(&segs[i..]);
+                Some(base)
+            }
+            "self" => {
+                let mut base = self.file.to_vec();
+                base.extend_from_slice(&segs[1..]);
+                Some(base)
+            }
+            _ if self.children.contains(first) && (in_use || segs.len() > 1) => {
+                let mut base = self.file.to_vec();
+                base.extend_from_slice(segs);
+                Some(base)
+            }
+            _ => {
+                if in_use || segs.len() > 1 {
+                    self.found
+                        .external
+                        .push((first.to_string(), segs[1..].to_vec()));
+                }
+                None
+            }
+        }
+    }
+
+    fn record(&mut self, segs: Vec<String>, in_use: bool) {
+        if let Some(path) = self.resolve(&segs, in_use) {
+            self.found.internal.push(path);
+        }
+    }
+
+    fn walk_use(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                self.walk_use(prefix, &p.tree);
+                prefix.pop();
+            }
+            syn::UseTree::Name(n) => {
+                let mut segs = prefix.clone();
+                if n.ident != "self" {
+                    segs.push(n.ident.to_string());
+                }
+                self.record(segs, true);
+            }
+            syn::UseTree::Rename(r) => {
+                let mut segs = prefix.clone();
+                segs.push(r.ident.to_string());
+                let first = segs[0].as_str();
+                if matches!(first, "crate" | "super" | "self") || self.children.contains(first) {
+                    self.found.banned.push(format!(
+                        "`use {} as {}` renames a crate path",
+                        segs.join("::"),
+                        r.rename
+                    ));
+                }
+                if segs.len() > 1 || !matches!(segs[0].as_str(), "crate" | "super" | "self") {
+                    self.record(segs, true);
+                }
+            }
+            syn::UseTree::Glob(_) => self.record(prefix.clone(), true),
+            syn::UseTree::Group(g) => {
+                for item in &g.items {
+                    self.walk_use(prefix, item);
+                }
+            }
+        }
+    }
+
+    /// `crate :: a :: b` / `super :: x` / `sea_orm :: y` inside macro bodies.
+    fn walk_tokens(&mut self, tokens: TokenStream) {
+        let flat: Vec<TokenTree> = tokens.into_iter().collect();
+        let mut i = 0;
+        while i < flat.len() {
+            if let TokenTree::Group(g) = &flat[i] {
+                self.walk_tokens(g.stream());
+                i += 1;
+                continue;
+            }
+            let mut segs = Vec::new();
+            let mut j = i;
+            while let Some(TokenTree::Ident(id)) = flat.get(j) {
+                segs.push(id.to_string());
+                let colons = matches!((flat.get(j + 1), flat.get(j + 2)),
+                    (Some(TokenTree::Punct(a)), Some(TokenTree::Punct(b))) if a.as_char() == ':' && b.as_char() == ':');
+                if !colons {
+                    break;
+                }
+                j += 3;
+            }
+            if segs.len() > 1 || matches!(segs.first().map(String::as_str), Some("crate" | "super"))
+            {
+                self.record(segs, false);
+            }
+            i = j.max(i) + 1;
+        }
+    }
+}
+
+fn is_cfg_test(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("cfg")
+        && matches!(&attr.meta, syn::Meta::List(l) if l.tokens.clone().into_iter().any(|t| matches!(t, TokenTree::Ident(ref i) if i == "test")))
+}
+
+impl<'ast> Visit<'ast> for Collector<'_> {
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        if node.leading_colon.is_some() {
+            return; // `::krate::...` is external by definition
+        }
+        self.walk_use(&mut Vec::new(), &node.tree);
+        syn::visit::visit_item_use(self, node);
+    }
+
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        if node.leading_colon.is_none() {
+            let segs: Vec<String> = node.segments.iter().map(|s| s.ident.to_string()).collect();
+            self.record(segs, false);
+        }
+        syn::visit::visit_path(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if node.path.is_ident("include") {
+            self.found
+                .banned
+                .push("`include!` hides code from review and from this check".into());
+        }
+        self.walk_tokens(node.tokens.clone());
+        syn::visit::visit_macro(self, node);
+    }
+
+    fn visit_item_extern_crate(&mut self, _: &'ast syn::ItemExternCrate) {
+        self.found.banned.push("`extern crate`".into());
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if node.attrs.iter().any(|a| a.path().is_ident("path")) {
+            self.found
+                .banned
+                .push(format!("`#[path]` on mod {}", node.ident));
+        }
+        if node.ident == "tests" && node.content.is_none() && node.attrs.iter().any(is_cfg_test) {
+            self.found.cfg_test_on_mod_tests += 1;
+        }
+        syn::visit::visit_item_mod(self, node);
+    }
+
+    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+        if is_cfg_test(attr) {
+            self.found.cfg_test_total += 1;
+        }
+        syn::visit::visit_attribute(self, attr);
+    }
+}
+
+/// `mod x;` declarations in a file (for uniform paths like `pub use apiv1::routes;`).
+fn child_modules(file: &syn::File) -> BTreeSet<String> {
+    file.items
+        .iter()
+        .filter_map(|i| match i {
+            syn::Item::Mod(m) => Some(m.ident.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------- one file
 
 fn violations(rel: &str, source: &str) -> Vec<String> {
-    if is_test_file(rel) {
-        return Vec::new();
-    }
-    let file_module = module_path(rel);
-    let from = home_of(&file_module);
-    let code = production_code(source);
-    let mut found: Vec<String> = references(&file_module, &code)
-        .iter()
-        .filter_map(|target| {
-            check(&from, &home_of(target))
-                .err()
-                .map(|why| format!("{rel}: {} — {why}", target.join("::")))
-        })
-        .collect();
-    let sea_orm_allowed = matches!(from, Home::Dbase)
-        || matches!(&from, Home::Module { part, .. } if part == "repositories");
-    if uses_sea_orm(&code) && !sea_orm_allowed {
-        found.push(format!(
-            "{rel}: uses SeaORM outside dbase/ and repositories/"
+    let file = match syn::parse_file(source) {
+        Ok(f) => f,
+        Err(e) => return vec![format!("{rel}: does not parse: {e}")],
+    };
+    let module = module_path(rel);
+    let from = home_of(&module);
+    let mut c = Collector {
+        file: &module,
+        children: child_modules(&file),
+        found: Found::default(),
+    };
+    c.visit_file(&file);
+    let f = c.found;
+
+    let mut out: Vec<String> = Vec::new();
+    if let Home::Module { part, .. } = &from
+        && !part.is_empty()
+        && !LAYERS.contains(&part.as_str())
+    {
+        out.push(format!(
+            "{rel}: `{part}` is not a layer (one of {LAYERS:?})"
         ));
     }
-    let is_domain = matches!(&from, Home::Module { part, .. } if part == "domain");
-    if is_domain && uses_axum(&code) {
-        found.push(format!("{rel}: domain uses axum"));
+    if let Home::Other(name) = &from {
+        out.push(format!("{rel}: `{name}` is not a known top-level folder"));
     }
-    found
+    for target in &f.internal {
+        if let Err(why) = check_internal(&from, target) {
+            out.push(format!("{rel}: {why}"));
+        }
+    }
+    for (krate, rest) in &f.external {
+        if let Err(why) = check_external(&from, krate, rest) {
+            out.push(format!("{rel}: {why}"));
+        }
+    }
+    for b in f.banned {
+        out.push(format!("{rel}: {b}"));
+    }
+    if f.cfg_test_total > f.cfg_test_on_mod_tests {
+        out.push(format!("{rel}: #[cfg(test)] outside `mod tests;` (unit tests live in <module>/tests/, ADR-0008)"));
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+// ---------------------------------------------------------------- the real tree
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
@@ -277,13 +450,37 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// A file is test code only if it sits under a `tests/` folder whose parent file declares
+/// `#[cfg(test)] mod tests;`.
+fn is_declared_test_file(src: &Path, rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let Some(at) = parts.iter().position(|p| *p == "tests") else {
+        return false;
+    };
+    let parent_dir = src.join(parts[..at].join("/"));
+    let parent_file = if at == 0 {
+        src.join("lib.rs")
+    } else {
+        parent_dir.join("mod.rs")
+    };
+    let Ok(code) = fs::read_to_string(parent_file) else {
+        return false;
+    };
+    let Ok(file) = syn::parse_file(&code) else {
+        return false;
+    };
+    file.items.iter().any(|i| {
+        matches!(i, syn::Item::Mod(m) if m.ident == "tests" && m.content.is_none() && m.attrs.iter().any(is_cfg_test))
+    })
+}
+
 #[test]
-fn src_imports_only_point_down() {
+fn src_follows_the_architecture_rules() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
     assert!(
-        files.len() > 5,
+        files.len() > 20,
         "found only {} files under src/",
         files.len()
     );
@@ -295,123 +492,245 @@ fn src_imports_only_point_down() {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
+            if is_declared_test_file(&src, &rel) {
+                return Vec::new();
+            }
             violations(&rel, &fs::read_to_string(path).unwrap())
         })
         .collect();
     assert!(
         found.is_empty(),
-        "boundary violations:\n{}",
+        "architecture violations:\n{}",
         found.join("\n")
     );
 }
 
-// The checker itself: each rule must actually fire.
+// ---------------------------------------------------------------- the checker itself
 
-#[test]
-fn platform_may_not_use_a_module() {
-    let v = violations("platform/config.rs", "use crate::modules::health;");
-    assert_eq!(v.len(), 1, "{v:?}");
+fn assert_fails(rel: &str, code: &str, n: usize) {
+    let v = violations(rel, code);
+    assert_eq!(
+        v.len(),
+        n,
+        "{rel}: expected {n} violation(s) for:\n{code}\ngot: {v:#?}"
+    );
+}
+
+fn assert_passes(rel: &str, code: &str) {
+    assert_fails(rel, code, 0);
 }
 
 #[test]
-fn a_module_may_not_use_another_module() {
-    let v = violations(
-        "modules/notes/usecase.rs",
-        "use crate::modules::health::routes;",
+fn top_level_direction() {
+    assert_fails("platform/config.rs", "use crate::modules::health;", 1);
+    assert_fails("platform/config.rs", "use crate::shared::clock::Clock;", 1);
+    assert_fails("shared/money.rs", "use crate::dbase::connect;", 1);
+    assert_passes("dbase/mod.rs", "use crate::platform::config::DbSettings;");
+    assert_passes(
+        "router.rs",
+        "use crate::modules::notes; use sea_orm::DatabaseConnection;",
     );
-    assert_eq!(v.len(), 1, "{v:?}");
 }
 
 #[test]
-fn a_repository_may_not_reach_up_to_its_usecase() {
-    let v = violations(
-        "modules/notes/repositories/note_repository.rs",
-        "use super::super::usecase::NotesUseCase;",
+fn a_module_never_uses_another_module_or_its_tables() {
+    assert_fails(
+        "modules/notes/usecase/mod.rs",
+        "use crate::modules::tags::TagsUseCase;",
+        1,
     );
-    assert_eq!(v.len(), 1, "{v:?}");
-}
-
-#[test]
-fn a_service_may_not_use_seaorm_or_dbase() {
-    let v = violations(
-        "modules/notes/services/note_service.rs",
-        "use sea_orm::DatabaseConnection;\nuse crate::dbase::connect;",
-    );
-    assert_eq!(v.len(), 2, "{v:?}");
-}
-
-#[test]
-fn grouped_imports_are_checked_item_by_item() {
-    let v = violations(
-        "shared/envelope.rs",
-        "use crate::{platform::config, modules::health};",
-    );
-    assert_eq!(v.len(), 1, "{v:?}");
-}
-
-#[test]
-fn downward_imports_pass() {
-    let v = violations(
-        "modules/notes/usecase.rs",
-        "use crate::modules::notes::{services::note_service, repositories::NotesStore};\n\
-         use super::domain::values::Visibility;\nuse crate::shared::Envelope;\nuse crate::platform::config;",
-    );
-    assert!(v.is_empty(), "{v:?}");
-    let v = violations(
-        "modules/notes/repositories/note_repository.rs",
-        "use sea_orm::ConnectionTrait;\nuse crate::dbase::entity;",
-    );
-    assert!(v.is_empty(), "{v:?}");
-}
-
-#[test]
-fn comments_and_test_code_are_ignored() {
-    let v = violations(
-        "platform/config.rs",
-        "// see crate::modules::health\n#[cfg(test)]\nmod tests { use crate::modules::health; }",
-    );
-    assert!(v.is_empty(), "{v:?}");
-}
-
-#[test]
-fn unit_test_folders_are_not_checked() {
-    let source = "use crate::modules::health::apiv1::routes;\nuse sea_orm::DatabaseConnection;";
-    assert!(violations("modules/notes/tests/note_service.rs", source).is_empty());
-    assert!(!violations("modules/notes/note.rs", source).is_empty());
-}
-
-#[test]
-fn domain_is_pure() {
-    let v = violations(
-        "modules/notes/domain/note.rs",
-        "use crate::modules::notes::services::note_service;\nuse crate::platform::config;\n\
-         use crate::dbase::entity;\nuse sea_orm::Set;\nuse axum::Json;",
-    );
-    assert_eq!(v.len(), 5, "{v:?}");
-    let v = violations(
-        "modules/notes/domain/note.rs",
-        "use crate::modules::notes::domain::values::Visibility;\nuse super::error::NotesError;\n\
-         use crate::shared::clock::Clock;",
-    );
-    assert!(v.is_empty(), "{v:?}");
-}
-
-#[test]
-fn every_layer_may_use_domain_and_flat_files_rank_like_folders() {
-    for file in [
-        "modules/notes/apiv1/handler.rs",
-        "modules/notes/usecase/create_note.rs",
-        "modules/notes/services/note_service.rs",
+    assert_fails(
         "modules/notes/repositories/store.rs",
-        "modules/small/usecase.rs",
-    ] {
-        let module = file.split('/').nth(1).unwrap();
-        let code = format!("use crate::modules::{module}::domain::note::Note;");
-        assert!(violations(file, &code).is_empty(), "{file}");
-    }
-    let v = violations(
+        "use crate::dbase::entity::tags::tags;",
+        1,
+    );
+    assert_fails(
+        "modules/notes/repositories/store.rs",
+        "use crate::dbase::migration::Migrator;",
+        1,
+    );
+    assert_passes(
+        "modules/notes/repositories/store.rs",
+        "use crate::dbase::entity::notes::notes;",
+    );
+}
+
+#[test]
+fn layers_point_down_and_never_through_the_root() {
+    assert_fails(
+        "modules/notes/repositories/store.rs",
+        "use crate::modules::notes::NotesUseCase;",
+        1,
+    );
+    assert_fails(
+        "modules/notes/repositories/store.rs",
+        "use super::super::NotesUseCase;",
+        1,
+    );
+    assert_fails(
+        "modules/notes/repositories/store.rs",
+        "use crate::modules::notes::usecase::NotesUseCase;",
+        1,
+    );
+    assert_fails(
+        "modules/notes/sources/x.rs",
+        "use crate::modules::notes::repositories::NotesStore;",
+        1,
+    );
+    assert_fails(
+        "modules/notes/services/s.rs",
+        "use crate::modules::notes::repositories::NotesStore;",
+        1,
+    );
+    assert_passes(
+        "modules/notes/usecase/a.rs",
+        "use crate::modules::notes::{services::s, repositories::NotesStore, sources::TagDirectory, domain::note::Note};",
+    );
+    assert_passes(
+        "modules/notes/apiv1/handler.rs",
+        "use super::schemas::X; use crate::modules::notes::usecase::NotesUseCase;",
+    );
+}
+
+#[test]
+fn flat_files_rank_like_folders() {
+    assert_fails(
         "modules/small/repositories.rs",
         "use crate::modules::small::usecase::Small;",
+        1,
     );
-    assert_eq!(v.len(), 1, "{v:?}");
+    assert_passes(
+        "modules/small/usecase.rs",
+        "use crate::modules::small::{domain::X, repositories::Store, services};",
+    );
+}
+
+#[test]
+fn domain_and_services_are_pure() {
+    let impure = "use crate::modules::notes::usecase::U;\nuse crate::platform::config;\n\
+                  use crate::shared::http::envelope::Envelope;\nuse sea_orm::Set;\nuse axum::Json;\n\
+                  use tokio::fs;\nuse std::fs::read;";
+    assert_fails("modules/notes/domain/note.rs", impure, 7);
+    assert_fails("modules/tags/services.rs", impure, 7);
+    assert_passes(
+        "modules/notes/domain/note.rs",
+        "use crate::modules::notes::domain::values::V; use super::error::E;\n\
+         use crate::shared::error::InfraError; use chrono::Utc; use serde::Serialize; use std::fmt;",
+    );
+}
+
+#[test]
+fn crates_per_layer() {
+    assert_fails("modules/notes/usecase/a.rs", "use axum::Json;", 1);
+    assert_fails(
+        "modules/notes/usecase/a.rs",
+        "fn f(_: sea_orm::DbErr) {}",
+        1,
+    );
+    assert_fails("modules/notes/apiv1/h.rs", "use sea_orm::DbErr;", 1);
+    assert_fails("shared/money.rs", "use sea_orm::DbErr;", 1);
+    assert_passes("modules/notes/apiv1/h.rs", "use axum::Router;");
+    assert_passes(
+        "modules/notes/repositories/s.rs",
+        "use sea_orm::{ConnectionTrait, DbErr};",
+    );
+}
+
+#[test]
+fn nested_groups_are_walked_item_by_item() {
+    assert_fails(
+        "modules/notes/repositories/s.rs",
+        "use crate::modules::{notes::usecase::U};",
+        1,
+    );
+    assert_fails(
+        "modules/notes/repositories/s.rs",
+        "use crate::{modules::{tags::{TagsUseCase}}, shared::clock::Clock};",
+        1,
+    );
+    assert_passes(
+        "modules/notes/usecase/a.rs",
+        "use crate::{modules::notes::domain::note::Note, shared::clock::Clock};",
+    );
+}
+
+#[test]
+fn paths_outside_use_and_inside_macros_are_checked() {
+    assert_fails(
+        "modules/notes/repositories/s.rs",
+        "fn f() { let _ = crate::modules::tags::TagsUseCase::new; }",
+        1,
+    );
+    assert_fails(
+        "modules/notes/domain/n.rs",
+        "fn f(_: crate::modules::notes::usecase::U) {}",
+        1,
+    );
+    assert_fails(
+        "modules/notes/domain/n.rs",
+        "fn f() { println!(\"{}\", crate::modules::notes::usecase::X); }",
+        1,
+    );
+}
+
+#[test]
+fn aliases_and_hiding_tricks_are_banned() {
+    assert_fails("modules/notes/usecase/a.rs", "use crate as root;", 1);
+    assert_fails(
+        "modules/notes/usecase/a.rs",
+        "use crate::modules::notes as me;",
+        2,
+    ); // alias + root
+    assert_fails("modules/notes/usecase/a.rs", "use sea_orm as orm;", 1);
+    assert_fails("modules/notes/usecase/a.rs", "extern crate app;", 1);
+    assert_fails("modules/notes/usecase/a.rs", "#[path = \"x.rs\"] mod x;", 1);
+    assert_fails("modules/notes/usecase/a.rs", "include!(\"x.rs\");", 1);
+    assert_passes("modules/notes/apiv1/a.rs", "use axum::Json as AxumJson;");
+}
+
+#[test]
+fn cfg_test_only_on_mod_tests() {
+    assert_passes("modules/notes/mod.rs", "#[cfg(test)]\nmod tests;");
+    assert_fails("modules/notes/mod.rs", "#[cfg(test)]\nmod tests { }", 1);
+    assert_fails(
+        "modules/notes/usecase/a.rs",
+        "#[cfg(test)]\nfn helper() {}",
+        1,
+    );
+}
+
+#[test]
+fn unknown_files_in_a_module_fail() {
+    assert_fails("modules/notes/glue.rs", "", 1);
+    assert_fails("modules/notes/helpers/x.rs", "", 1);
+    assert_fails("utils/x.rs", "", 1);
+}
+
+#[test]
+fn comments_and_strings_are_not_code() {
+    assert_passes(
+        "platform/config.rs",
+        "// use crate::modules::health;\n/* use crate::modules::x; */\nconst U: &str = \"http://crate::modules::x\";",
+    );
+}
+
+#[test]
+fn uniform_paths_to_child_modules_resolve() {
+    assert_passes("modules/notes/mod.rs", "mod apiv1;\npub use apiv1::routes;");
+    assert_fails(
+        "modules/notes/usecase/mod.rs",
+        "mod create;\nuse create::x;\nuse crate::modules::tags::T;",
+        1,
+    );
+}
+
+#[test]
+fn test_folders_must_be_declared() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert!(is_declared_test_file(&src, "modules/notes/tests/values.rs"));
+    assert!(is_declared_test_file(&src, "tests/router.rs"));
+    assert!(!is_declared_test_file(
+        &src,
+        "modules/notes/domain/values.rs"
+    ));
 }

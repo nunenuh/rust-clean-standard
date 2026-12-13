@@ -13,28 +13,46 @@ name = "app"
 path = "src/main.rs"
 
 [dependencies]
-axum = "0.8"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 sea-orm = { version = "2.0.4", default-features = false, features = [
     "macros",
     "runtime-tokio-rustls",
     "sqlx-postgres",
     "with-chrono",
+    "with-rust_decimal",
     "with-uuid",
 ] }
 sea-orm-migration = { version = "2.0.4", default-features = false, features = [
     "runtime-tokio-rustls",
     "sqlx-postgres",
 ] }
+rust_decimal = { version = "1", features = ["serde-with-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower = { version = "0.5", features = ["timeout", "util"] }
+tower-http = { version = "0.6", features = ["catch-panic", "request-id", "trace", "util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1"
+proc-macro2 = "1"
+# Only for wiring unit tests that never reach a database.
+sea-orm = { version = "2.0.4", default-features = false, features = ["mock"] }
+syn = { version = "2", features = ["full", "visit"] }
 tokio = { version = "1", features = ["io-util", "sync"] }
-tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+disallowed_methods = "deny"

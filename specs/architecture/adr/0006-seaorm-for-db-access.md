@@ -5,5 +5,7 @@
 
 ## Decision
 1. SeaORM 2 with `sqlx-postgres` and rustls (no OpenSSL).
-2. Entities: one file per table in `dbase/entity/`. Migrations with the schema builder. Repositories with the query builder; raw SQL only for what the builder cannot express (triggers, functions, `ON CONFLICT` edge cases), always with bound values.
-3. Entities never leave `repositories/`: they are converted to the module's domain types there. An unknown stored enum value is a `DbErr::Custom`, not a panic.
+2. The pool is configured from `DbSettings` (size, connect and acquire timeouts); statement logging is off (enable with `RUST_LOG` if needed).
+3. Entities: `dbase/entity/<owning module>/<table>.rs` (ADR-0011). Migrations with the schema builder; repositories with the query builder; raw SQL only where the builder cannot express it, values always bound.
+4. Closed enums are stored as text **with a `CHECK` constraint** listing the values.
+5. Entities never leave `repositories`; they are rebuilt into domain values through `parse` (ADR-0015).

@@ -1,21 +1,59 @@
-//! `GET /health`: says the process is up and which build it is. Needs no database.
+//! `GET /health`: the process is up (no dependencies). `GET /ready`: it can serve
+//! (dependencies reachable). Both unauthenticated, both in the envelope.
 
-use axum::{Json, Router, extract::State, routing::get};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::get;
 use serde::Serialize;
 
-pub fn routes(version: String) -> Router {
-    Router::new().route("/health", get(health).with_state(version))
+use crate::modules::health::sources::Probe;
+use crate::shared::http::envelope::{Envelope, failure, respond};
+
+#[derive(Clone)]
+struct Health {
+    version: String,
+    probe: Arc<dyn Probe>,
+}
+
+pub fn routes(version: String, probe: Arc<dyn Probe>) -> Router {
+    Router::new()
+        .route("/health", get(live))
+        .route("/ready", get(ready))
+        .with_state(Health { version, probe })
 }
 
 #[derive(Serialize)]
-struct Health {
+struct Status {
     status: &'static str,
     version: String,
 }
 
-async fn health(State(version): State<String>) -> Json<Health> {
-    Json(Health {
-        status: "ok",
-        version,
-    })
+async fn live(State(h): State<Health>) -> Response {
+    respond(
+        StatusCode::OK,
+        Envelope::ok(Status {
+            status: "ok",
+            version: h.version,
+        }),
+    )
+}
+
+async fn ready(State(h): State<Health>) -> Response {
+    match h.probe.ready().await {
+        Ok(()) => respond(
+            StatusCode::OK,
+            Envelope::ok(Status {
+                status: "ready",
+                version: h.version,
+            }),
+        ),
+        Err(err) => {
+            tracing::warn!(error = %err, "not ready");
+            failure(StatusCode::SERVICE_UNAVAILABLE, "not_ready")
+        }
+    }
 }

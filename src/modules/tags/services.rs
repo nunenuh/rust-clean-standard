@@ -1,30 +1,25 @@
-//! Pure rules: a tag name is lower-case letters, digits and `-`, 1 to 32 long.
+//! Pure rules.
 
 use chrono::{DateTime, Utc};
 
-use crate::modules::tags::domain::{Color, Tag, TagsError};
+use crate::modules::tags::domain::{Color, Tag, TagName, TagRejection};
 
-pub const MAX_NAME: usize = 32;
+pub const DEFAULT_PAGE: u64 = 50;
+pub const MAX_PAGE: u64 = 200;
 
-/// Normalises the name (trim, lower-case) and checks it.
-pub fn new_tag(name: &str, color: Option<Color>, now: DateTime<Utc>) -> Result<Tag, TagsError> {
-    let name = name.trim().to_lowercase();
-    if name.is_empty() || name.len() > MAX_NAME {
-        return Err(TagsError::Invalid(format!(
-            "name must be 1 to {MAX_NAME} characters"
-        )));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        return Err(TagsError::Invalid(
-            "name may only hold a-z, 0-9 and -".into(),
-        ));
-    }
+pub fn new_tag(name: &str, color: Option<Color>, now: DateTime<Utc>) -> Result<Tag, TagRejection> {
     Ok(Tag {
-        name,
+        name: TagName::parse(name)?,
         color: color.unwrap_or_default(),
         created_at: now,
     })
+}
+
+/// Missing → default; 0 refused; above the cap → capped.
+pub fn page_size(limit: Option<u64>) -> Result<u64, TagRejection> {
+    match limit {
+        None => Ok(DEFAULT_PAGE),
+        Some(0) => Err(TagRejection::LimitZero),
+        Some(n) => Ok(n.min(MAX_PAGE)),
+    }
 }

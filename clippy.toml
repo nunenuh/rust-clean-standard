@@ -1,0 +1,7 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+# Time and ids are injected (ADR-0016); only shared/clock.rs and shared/ids.rs call these.
+disallowed-methods = [
+    { path = "chrono::Utc::now", reason = "inject shared::clock::Clock" },
+    { path = "uuid::Uuid::new_v4", reason = "inject shared::ids::Ids" },
+]

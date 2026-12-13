@@ -1,4 +1,4 @@
-//! Time is injected so time-dependent rules are testable (ADR-0003).
+//! Time is injected so time-dependent rules are testable (ADR-0016).
 
 use chrono::{DateTime, Utc};
 
@@ -11,6 +11,7 @@ pub trait Clock: Send + Sync + 'static {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    #[allow(clippy::disallowed_methods)] // the one place allowed to read the wall clock
     fn now(&self) -> DateTime<Utc> {
         Utc::now()
     }

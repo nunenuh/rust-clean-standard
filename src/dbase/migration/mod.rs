@@ -5,6 +5,7 @@ use sea_orm_migration::prelude::*;
 
 mod m20261213_000001_create_notes;
 mod m20261213_000002_create_tags;
+mod m20261213_000003_create_counters;
 
 pub struct Migrator;
 
@@ -14,6 +15,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261213_000001_create_notes::Migration),
             Box::new(m20261213_000002_create_tags::Migration),
+            Box::new(m20261213_000003_create_counters::Migration),
         ]
     }
 }

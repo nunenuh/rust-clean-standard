@@ -30,6 +30,8 @@ services:
       APP_MODE: api
       PORT: "8080"
       DATABASE_URL: postgres://postgres@db:5432/app
+      # Local-only token, not a secret: `Authorization: Bearer local-dev-token-0001`.
+      API_TOKENS: local:local-dev-token-0001
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

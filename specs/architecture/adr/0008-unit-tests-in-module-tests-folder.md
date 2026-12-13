@@ -11,4 +11,5 @@ The Rust Book puts `#[cfg(test)] mod tests {}` at the bottom of each file. This 
 2. No `#[cfg(test)]` code inside production files.
 3. The `tests` module is a child of the module: it sees module-private items. If a test truly needs a private fn, make it `pub(in crate::modules::<module>)`, never `pub`.
 4. The crate's top-level `tests/` holds integration tests (real server, real Postgres) and `boundaries.rs`.
-5. `tests/boundaries.rs` skips `tests/` folders under `src/`.
+5. `tests/boundaries.rs` skips a `tests/` folder only when its parent declares `#[cfg(test)] mod tests;`, and fails on `#[cfg(test)]` anywhere else.
+6. The test rig (`tests/common/mod.rs`) gives each integration test its own database and drops it even when the test fails.

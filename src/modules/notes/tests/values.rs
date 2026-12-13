@@ -1,7 +1,29 @@
-use crate::modules::notes::domain::values::Visibility;
+use crate::modules::notes::domain::error::NoteRejection;
+use crate::modules::notes::domain::values::{Body, MAX_BODY, MAX_TITLE, TagRef, Title, Visibility};
 
 #[test]
-fn round_trips_and_rejects_unknown() {
+fn title_is_trimmed_and_bounded() {
+    assert_eq!(Title::parse("  hi ").unwrap().as_str(), "hi");
+    assert_eq!(Title::parse("  ").unwrap_err(), NoteRejection::TitleEmpty);
+    assert_eq!(
+        Title::parse(&"x".repeat(MAX_TITLE + 1)).unwrap_err(),
+        NoteRejection::TitleTooLong
+    );
+}
+
+#[test]
+fn body_and_tag_bounds() {
+    assert!(Body::parse("").is_ok());
+    assert_eq!(
+        Body::parse(&"x".repeat(MAX_BODY + 1)).unwrap_err(),
+        NoteRejection::BodyTooLong
+    );
+    assert_eq!(TagRef::parse(" Rust ").unwrap().as_str(), "rust");
+    assert_eq!(TagRef::parse("").unwrap_err(), NoteRejection::TagInvalid);
+}
+
+#[test]
+fn visibility_round_trips_and_rejects_unknown() {
     for v in [Visibility::Private, Visibility::Team] {
         assert_eq!(Visibility::parse(v.as_str()), Some(v));
     }

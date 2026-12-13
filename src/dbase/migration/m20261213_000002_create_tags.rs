@@ -13,7 +13,12 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Tags::Table)
                     .col(ColumnDef::new(Tags::Name).text().not_null().primary_key())
-                    .col(ColumnDef::new(Tags::Color).text().not_null())
+                    .col(
+                        ColumnDef::new(Tags::Color)
+                            .text()
+                            .not_null()
+                            .check(Expr::col(Tags::Color).is_in(["gray", "red", "green", "blue"])),
+                    )
                     .col(
                         ColumnDef::new(Tags::CreatedAt)
                             .timestamp_with_time_zone()

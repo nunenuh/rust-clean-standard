@@ -6,16 +6,15 @@
 ## Decision
 ```
 src/
-  main.rs · lib.rs · router.rs   wiring: mode switch, module list, route mounting, app state
-  platform/                      config, logging, shutdown (later: otel)
-  dbase/                         connection, entity/ (one file per table), migration/
-  shared/                        mechanism, no product rules
+  main.rs · lib.rs · router.rs   wiring: modes, module construction, adapters, mounting
+  platform/                      config, logging, shutdown
+  dbase/                         pool, entity/<module>/<table>.rs, migration/
+  shared/                        mechanism: clock, ids, error, money, http/
   modules/<module>/              one bounded context each
 ```
-1. **`platform/`, not `core/`:** `core` is Rust's built-in library; a local `mod core` makes `core::` ambiguous.
-2. **`dbase/` and `shared/`**, not `db`/`common`: same names across every service of this standard, whatever the language.
-3. **`shared/` holds mechanism only:** response envelope, clock, id and money newtypes, request extractors. Product rules never. A thing lands there when a second module needs it, or when it is pure mechanism every module uses.
-4. **App state lives in `router.rs`** (`Modules`), not `platform/`: it holds module use cases and `platform` may not import `modules`.
-5. **No folder ahead of its code.** A module, layer or file appears with the change that fills it.
-6. **`mod.rs` style**, so each module is one folder.
-7. **One package, not a workspace**, until a domain crate with real logic exists (ADR-0004).
+1. **`platform/`, not `core/`:** `core` is Rust's built-in library.
+2. **`shared/` is mechanism, never product rules:** injected time and ids, `InfraError`, `Money`, and `shared/http` (envelope, extractors, auth, middleware). Product concepts shared by two modules are owned by one and reached through a port (ADR-0011).
+3. **`shared/http` is the HTTP edge.** A module's `domain` and `services` may not use it (ADR-0009).
+4. **Wiring lives in `router.rs`:** `modules()` builds every use case, adapters connect modules' ports (ADR-0011), `api()` mounts routes. Not in `platform/`, which may not import `modules`.
+5. **`dbase`** reads its pool settings from `platform`; entities are foldered by owning module.
+6. **No folder ahead of its code**; **`mod.rs` style**; **one package** until a domain crate has real logic (ADR-0004).

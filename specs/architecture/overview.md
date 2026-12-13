@@ -1,60 +1,59 @@
 <!-- Updated: 2026-12-13 | Verified-against-code: yes -->
 # Overview
 
-Clean architecture and DDD, the Rust way: bounded contexts as folders, layers inside each,
-dependencies that only point down, and a test that fails the build when one points up.
-No base classes, no DI container, no trait for every struct.
+Clean architecture and DDD, the Rust way: bounded contexts as folders, layers inside each, a pure domain at the center, dependencies that only point inward, and a test that parses the code and fails the build when one points the wrong way. No base classes, no DI container, no trait per struct: traits only for ports.
 
-## The two axes
+## The shape
 
 ```
-              ┌──────────────────────── src/ ────────────────────────┐
- wiring       │ main.rs · lib.rs · router.rs        (may use anything)│
-              ├───────────────────────────────────────────────────────┤
- contexts     │ modules/<name>/   one bounded context per folder      │
-              │   apiv1 ─▶ usecase ─▶ services ─▶ repositories        │
-              │      │        │          │      └▶ sources            │
-              │      └────────┴──────────┴──▶ domain  (pure, center)  │
-              ├──────────────────────────┬────────────────────────────┤
- mechanism    │ shared/  (envelope, clock│ dbase/  (connection,       │
-              │ ids, money; no rules)    │ entity/, migration/)       │
-              ├──────────────────────────┴────────────────────────────┤
- platform     │ platform/  config · logging · shutdown                │
-              └───────────────────────────────────────────────────────┘
+ wiring      main.rs · lib.rs · router.rs   builds modules, adapts ports, mounts routes
+ ─────────────────────────────────────────────────────────────────────────────
+ modules/<m>/                                one bounded context each
+     apiv1 ──▶ usecase ──▶ services        (pure rules)
+                  │  ├───▶ repositories    (store owns the transaction) ──▶ dbase/entity/<m>
+                  │  └───▶ sources         (ports: outside services, other modules)
+                  └─────────────────────────────▶ domain   (pure center; every layer uses it)
+ ─────────────────────────────────────────────────────────────────────────────
+ shared/     clock · ids · error · money · http/ (envelope, extract, auth, stack)
+ dbase/      pool · entity/<module>/ · migration/
+ platform/   config · logging · shutdown
 ```
 
-- **Between folders:** `modules` → `shared` → `platform`; `dbase` beside them, reachable only from a module's `repositories/`.
-- **Between modules:** never. What two modules both need moves to `shared/`.
-- **Inside a module:** `apiv1` → `usecase` → `services` → `repositories` / `sources`; every layer may use `domain`, and `domain` uses nothing but itself and `shared` (ADR-0009).
-- **File or folder:** a small module has `apiv1.rs · usecase.rs · services.rs · repositories.rs · domain.rs`; a layer that grows becomes a folder of the same name. Same rules either way.
+- **Between folders:** `modules` → `shared` → `platform`; `dbase` → `platform`; wiring → anything.
+- **Between modules:** never directly. The consumer declares a port in `sources`; `router.rs` adapts the provider's use case to it (ADR-0011). Tables have one owner.
+- **Inside a module:** as drawn. `domain` and `services` are pure: no `platform`, no `shared::http`, no axum/SeaORM/I/O.
+- **File or folder:** `usecase.rs` while small, `usecase/` once grown. Same rules (ADR-0009).
 
-## Who does what inside a module
+## Who does what
 
 | Layer | Does | Never |
 |---|---|---|
-| `apiv1/handler.rs` | Extract, call the use case, map every error variant to a status | Decide anything; touch the DB |
-| `apiv1/schemas.rs` | serde request/response, `From` into/out of domain types | Hold rules |
-| `usecase.rs` or `usecase/` | One struct built once at startup; as a folder, one file per use case (`create_note.rs`) adding an `impl` block | Import axum or SeaORM |
-| `services/` | Domain rules as pure functions (time, ids passed in) | I/O of any kind |
-| `repositories/store.rs` | The module's only way into Postgres; owns transactions | Hold rules |
-| `repositories/*_repository.rs` | Free fns over `&C: ConnectionTrait`; SQL only, values bound | Open transactions |
-| `sources/` | The only code that calls an outside service; a trait so tests can fake it | Be created before it is needed |
-| `domain/note.rs` | Entities: plain data | Do I/O |
-| `domain/values.rs` | Value objects; closed allow-lists as enums | Accept unknown values |
-| `domain/error.rs` | One `thiserror` enum for the module | Leak detail to callers |
-| `domain/` as a whole | The pure center every layer uses | Import another layer, platform, dbase, axum, SeaORM |
+| `apiv1` | Extract (`shared::http::extract`), call the use case, wrap in the envelope; `impl ApiError` for the module error | Decide anything; touch SeaORM |
+| `usecase` | Built once; asks ports, runs rules, calls the store, decides the answer; authorisation rules | Import axum or SeaORM |
+| `services` | Pure rule functions; time and ids as arguments | I/O; call stores or ports |
+| `repositories` | Store: one method per business read/write, owns transactions, runs RMW rules under a lock; free-fn repositories over `&C: ConnectionTrait` | Hold rules; touch another module's tables |
+| `sources` | Port traits (`#[async_trait]`) and outside-service clients | Know another module's types |
+| `domain` | Newtype values valid by construction, entities, `<X>Rejection` with codes, `<X>Error` | Import any other layer |
 
-## Request flow (example: `POST /v1/notes`)
+## A request (`POST /v1/notes`, `notes` module)
 
 ```
-handler ─parse─▶ NewNote ─▶ NotesUseCase::create   (usecase/create_note.rs)
-                              ├─ note_service::new_note(input, id, clock.now())   rules
-                              └─ NotesStore::create(&note)                        one txn:
-                                    ├─ note_repository::insert(&txn, …)
-                                    └─ audit_repository::insert(&txn, …)
-handler ◀─ Result<Note, NotesError> ─ map to 201 / 400 / 404 / 500 in the Envelope
+stack: request id → trace → panic guard → timeout → body limit
+auth:  Bearer token → Principal { subject }                        (401 otherwise)
+apiv1: Json<CreateNoteRequest> (400/413/415/422 in envelope) → NewNote
+usecase::create_note
+   ├─ note_service::new_note(input, ids.new_uuid(), Author(subject), clock.now())   pure
+   ├─ tags: TagDirectory::missing(names)    port → router adapter → tags use case
+   └─ NotesStore::create(&note)             one txn: notes + note_tags + note_audit
+apiv1: Result<Note, NotesError> → 201 envelope | ApiError → 422 title_empty / unknown_tags / 500 internal
 ```
 
-## Modes
+## Examples in `src/modules`, smallest first
 
-`APP_MODE=api` (default) serves HTTP. `APP_MODE=migrate` applies migrations and exits (ADR-0001, ADR-0007).
+| Module | Shape | Shows |
+|---|---|---|
+| `health` | `apiv1.rs` + `sources.rs` | Liveness vs readiness; a port filled by wiring |
+| `pricing` | `apiv1 · usecase · services · domain` (files) | No database; `Money`; closed enum |
+| `tags` | `apiv1 · usecase · services · repositories · domain` (files) | CRUD, natural-key idempotency (409), provider side of a port |
+| `counters` | same, files | Read-modify-write under a row lock (ADR-0010) |
+| `notes` | every layer a folder | Newtypes, keyset paging, `Principal`, consumer side of a port, audit in one txn |

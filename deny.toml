@@ -1,0 +1,11 @@
+# cargo deny check advisories bans
+[advisories]
+version = 2
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+deny = [
+    { name = "openssl-sys", reason = "rustls only" },
+    { name = "openssl", reason = "rustls only" },
+]

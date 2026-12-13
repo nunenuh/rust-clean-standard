@@ -1,14 +1,17 @@
-//! Wiring only: read the mode and settings, connect, then run that mode (ADR-0001).
+//! Wiring only: read the mode and its settings, connect, run that mode, close the pool
+//! (ADR-0001).
 
 use std::fmt::Display;
 use std::sync::Arc;
 
 use app::dbase;
-use app::modules::{notes, tags};
-use app::platform::config::{self, Mode, Settings};
+use app::platform::config::{self, ApiSettings, DbSettings, Mode};
 use app::platform::{logging, shutdown};
-use app::router::{self, Modules};
+use app::router::{self, DbProbe, Edge};
 use app::shared::clock::SystemClock;
+use app::shared::http::auth::ApiTokens;
+use app::shared::http::stack::HttpLimits;
+use app::shared::ids::RandomIds;
 
 #[tokio::main]
 async fn main() {
@@ -16,10 +19,11 @@ async fn main() {
     let version = config::app_version();
     let mode = Mode::parse(std::env::var("APP_MODE").ok().as_deref())
         .unwrap_or_else(|err| exit(2, "invalid configuration", err));
-    let settings = Settings::from_env().unwrap_or_else(|err| exit(2, "invalid configuration", err));
-    tracing::info!(?mode, %version, ?settings, "starting");
+    let db_settings =
+        DbSettings::from_env().unwrap_or_else(|err| exit(2, "invalid configuration", err));
+    tracing::info!(?mode, %version, ?db_settings, "starting");
 
-    let db = dbase::connect(&settings.database_url)
+    let db = dbase::connect(&db_settings)
         .await
         .unwrap_or_else(|err| exit(1, "could not connect to the database", err));
 
@@ -31,24 +35,39 @@ async fn main() {
             tracing::info!("migrations applied");
         }
         Mode::Api => {
-            let clock = Arc::new(SystemClock);
-            let modules = Modules {
-                notes: notes::NotesUseCase::new(notes::NotesStore::new(db.clone()), clock.clone()),
-                tags: tags::TagsUseCase::new(tags::TagsStore::new(db), clock),
+            let settings =
+                ApiSettings::from_env().unwrap_or_else(|err| exit(2, "invalid configuration", err));
+            let tokens = ApiTokens::parse(&settings.api_tokens)
+                .unwrap_or_else(|err| exit(2, "invalid configuration", err));
+            tracing::info!(?settings, ?tokens, "api settings");
+            let edge = Edge {
+                version,
+                limits: HttpLimits {
+                    request_timeout: settings.request_timeout,
+                    body_limit_bytes: settings.body_limit_bytes,
+                },
+                tokens,
+                probe: Arc::new(DbProbe(db.clone())),
             };
+            let modules = router::modules(&db, Arc::new(SystemClock), Arc::new(RandomIds));
             let listener = tokio::net::TcpListener::bind(("0.0.0.0", settings.port))
                 .await
                 .unwrap_or_else(|err| exit(1, "could not bind", err));
             tracing::info!(port = settings.port, "api listening");
             if let Err(err) =
-                router::serve(listener, router::api(version, modules), shutdown::signal()).await
+                router::serve(listener, router::api(edge, modules), shutdown::signal()).await
             {
-                exit(1, "api stopped with an error", err);
+                tracing::error!(error = %err, "api stopped with an error");
             }
         }
     }
+    if let Err(err) = db.close().await {
+        tracing::warn!(error = %err, "closing the pool failed");
+    }
+    tracing::info!("stopped");
 }
 
+/// Boot failures only: nothing is running yet, so skipping destructors is safe.
 fn exit(code: i32, what: &str, err: impl Display) -> ! {
     tracing::error!(error = %err, "{what}");
     std::process::exit(code)

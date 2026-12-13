@@ -6,7 +6,7 @@ CARGO = docker run --rm --network host -v $(CURDIR):/src -w /src \
 	rust:1.100.1-slim-bookworm sh -c 'rustup component add rustfmt clippy >/dev/null 2>&1; cargo "$$@"' cargo
 endif
 
-.PHONY: fmt lint test check run migrate image up down
+.PHONY: fmt lint test check deny run migrate image up down
 
 fmt:
 	$(CARGO) fmt --all
@@ -26,6 +26,10 @@ else
 endif
 
 check: lint test
+
+# Needs cargo-deny (`cargo install cargo-deny`); CI runs it on every PR.
+deny:
+	cargo deny check advisories bans
 
 run:
 	$(CARGO) run
