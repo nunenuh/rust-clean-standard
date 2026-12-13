@@ -16,7 +16,7 @@ modules/<module>/
   usecase.rs          struct built once at startup, cloned/borrowed by handlers; orchestrates
   services/           domain rules as pure functions; time and ids passed in
   repositories/       store.rs (the only way in, owns transactions) + free-fn repositories
-  sources/            outside services only (HTTP APIs, queues, other regions), behind a trait
+  sources/            outside services only (HTTP APIs, queues, other services), behind a trait
   catalogue.rs        closed allow-lists as enums
   error.rs            one thiserror enum
   <domain>.rs         domain types (e.g. note.rs): plain data, no I/O
