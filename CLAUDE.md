@@ -2,7 +2,7 @@
 
 A Rust service template that is also the definition of my clean architecture / DDD standard.
 
-- **Read first:** `specs/README.md`, then `specs/architecture/overview.md`.
+- **Read first:** `specs/README.md`, then `specs/architecture/overview.md` and `specs/architecture/directory-layout.md`.
 - **Layout:** `platform/` → `shared/` → `modules/`, with `dbase/` beside them; wiring is `main.rs`, `lib.rs` and `router.rs`.
 - **Inside a module:** `apiv1` → `usecase` → `services` (pure) → `repositories` (store owns the transaction) / `sources`, all using `domain` (pure center). Small module = one file per layer (`usecase.rs`, `services.rs`, `repositories.rs`, `domain.rs`); a growing layer becomes a folder of the same name. `modules/notes` is the reference.
 - **Enforced:** `tests/boundaries.rs` fails on upward imports, on one module importing another, and on SeaORM outside `repositories/`. Fix the import; never weaken the test.

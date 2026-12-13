@@ -9,6 +9,7 @@ Older than ~3 months or `no`: re-check against the code before trusting it.
 | Read this | When |
 |---|---|
 | `architecture/overview.md` | First. The whole shape on one page. |
+| `architecture/directory-layout.md` | Where every file goes: small vs grown module, naming. |
 | `architecture/adr/` | Why each rule exists. One decision per file. |
 | `conventions/coding-and-testing.md` | Everyday rules: errors, logs, data, HTTP, deps, tests, commits. |
 | `development/adding-a-module.md` | Adding or growing a bounded context. |
