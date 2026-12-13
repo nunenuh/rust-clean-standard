@@ -41,3 +41,7 @@ curl -s -XPOST localhost:8080/v1/tags -H 'authorization: Bearer local-dev-token-
 1. Copy the repo; rename the package in `Cargo.toml`.
 2. Delete the example modules you don't need; copy the closest one for your first context (`specs/development/adding-a-module.md`).
 3. Keep `tests/boundaries.rs` and the specs. Change a rule only with an ADR.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
