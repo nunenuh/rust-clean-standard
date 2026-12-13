@@ -1,0 +1,40 @@
+# Local development only. Postgres has no password and listens on localhost only.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:${APP_DB_PORT:-5432}:5432"
+    volumes:
+      - app-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  migrate:
+    build: .
+    environment:
+      APP_MODE: migrate
+      DATABASE_URL: postgres://postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    environment:
+      APP_MODE: api
+      PORT: "8080"
+      DATABASE_URL: postgres://postgres@db:5432/app
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  app-db:
