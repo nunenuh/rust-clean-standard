@@ -3,7 +3,7 @@
 My standard for Rust services: clean architecture and DDD, done the Rust way. It comes in two parts:
 
 - **`specs/`** is the standard: layout, layers, import rules, transactions, tests, conventions, and an ADR for every rule.
-- **`src/`** is the smallest service that follows it: `health` (a flat module) and `notes` (a module in the full shape), axum + SeaORM + Postgres, with a test that fails the build when an import points the wrong way.
+- **`src/`** is the smallest service that follows it: `health` (one file), `tags` (small module: one file per layer) and `notes` (grown module: one folder per layer), axum + SeaORM + Postgres, with a test that fails the build when an import points the wrong way.
 
 Start with `specs/architecture/overview.md`.
 
@@ -16,11 +16,11 @@ src/
   dbase/                           connection · entity/ · migration/
   shared/                          envelope · clock (mechanism, no rules)
   modules/
-    health/                        flat
+    health/                        smallest: apiv1.rs only
+    tags/                          small: apiv1.rs · usecase.rs · services.rs · repositories.rs · domain.rs
     notes/                         apiv1/ → usecase/ → services/ → repositories/
                                    domain/ (pure center) · tests/
-                                   small module? same names as files: usecase.rs, services.rs, …
-tests/                             boundaries · health · notes_api (real Postgres)
+tests/                             boundaries · health · notes_api · tags_api (real Postgres)
 ```
 
 ## Run it
@@ -35,5 +35,5 @@ curl -s -XPOST localhost:8080/v1/notes -H 'content-type: application/json' -d '{
 ## Use it for a new service
 
 1. Copy the repo and rename the package in `Cargo.toml`.
-2. Replace `modules/notes` with your first bounded context (`specs/development/adding-a-module.md`).
+2. Replace `modules/tags` / `modules/notes` with your first bounded context (`specs/development/adding-a-module.md`).
 3. Keep `tests/boundaries.rs` and the specs. Change a rule only by adding a new ADR.

@@ -6,7 +6,7 @@ Follows ADR-0002 (where), ADR-0003 (shape), ADR-0004 (imports), ADR-0005 (store)
 ## A new module
 1. `src/modules/<name>/mod.rs` with a `//!` comment saying what the context owns.
 2. `pub mod <name>;` in `src/modules/mod.rs`.
-3. Start flat, one file per layer you need: `apiv1.rs`, `usecase.rs`, `services.rs`, `repositories.rs`, `domain.rs` (ADR-0009).
+3. Start flat (copy `modules/tags`), one file per layer you need: `apiv1.rs`, `usecase.rs`, `services.rs`, `repositories.rs`, `domain.rs` (ADR-0009).
 4. Routes: export `routes(usecase) -> Router` from `mod.rs`; add the use case to `router::Modules` and merge it in `router::api`; build it in `main.rs`.
 5. Write the first test before the first line of code.
 

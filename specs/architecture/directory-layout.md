@@ -178,10 +178,11 @@ The module's `pub use` lines in `mod.rs` do not change, so `router.rs` and `main
 
 ```
 tests/
-├── common/mod.rs           TestDb: fresh migrated database per test, local hosts only
+├── common/mod.rs           TestDb (fresh migrated database per test, local hosts only) + app(), call(), get(), post()
 ├── boundaries.rs           import rules + self-tests (ADR-0004, ADR-0009)
 ├── health.rs               real TCP server, graceful shutdown
-└── <module>_api.rs         real router + real Postgres, one file per module
+├── notes_api.rs            real router + real Postgres, one file per module
+└── tags_api.rs
 ```
 
 ## 7. Naming
