@@ -5,7 +5,20 @@
 //! `app_test_*` database; nothing shared is truncated. Any host that is not local is refused.
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use chrono::{TimeZone, Utc};
+use http_body_util::BodyExt;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use serde_json::Value;
+use tower::ServiceExt;
+
+use app::modules::{notes, tags};
+use app::router::{self, Modules};
+use app::shared::clock::FixedClock;
 
 const LOCAL_HOSTS: [&str; 5] = ["localhost", "127.0.0.1", "::1", "db", "postgres"];
 
@@ -77,6 +90,39 @@ impl TestDb {
             ))
             .await;
     }
+}
+
+/// The full api on this test's database, with the clock fixed at 2026-12-13T09:00:00Z.
+pub fn app(db: &TestDb) -> Router {
+    let clock = Arc::new(FixedClock(
+        Utc.with_ymd_and_hms(2026, 12, 13, 9, 0, 0).unwrap(),
+    ));
+    router::api(
+        "test".into(),
+        Modules {
+            notes: notes::NotesUseCase::new(notes::NotesStore::new(db.db.clone()), clock.clone()),
+            tags: tags::TagsUseCase::new(tags::TagsStore::new(db.db.clone()), clock),
+        },
+    )
+}
+
+/// Sends one request; returns the status and the JSON body (Null if not JSON).
+pub async fn call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+pub fn post(uri: &str, body: Value) -> Request<Body> {
+    Request::post(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+pub fn get(uri: &str) -> Request<Body> {
+    Request::get(uri).body(Body::empty()).unwrap()
 }
 
 #[test]

@@ -2,3 +2,4 @@
 
 pub mod note_audit;
 pub mod notes;
+pub mod tags;

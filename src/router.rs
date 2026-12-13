@@ -8,11 +8,12 @@ use axum::Router;
 use axum::http::StatusCode;
 use tokio::net::TcpListener;
 
-use crate::modules::{health, notes};
+use crate::modules::{health, notes, tags};
 
 /// One use case per module, built once in `main.rs`.
 pub struct Modules {
     pub notes: notes::NotesUseCase,
+    pub tags: tags::TagsUseCase,
 }
 
 /// `/health` only (no database needed).
@@ -24,6 +25,7 @@ pub fn router(version: String) -> Router {
 pub fn api(version: String, modules: Modules) -> Router {
     router(version)
         .merge(notes::routes(modules.notes))
+        .merge(tags::routes(modules.tags))
         .fallback(|| async { StatusCode::NOT_FOUND })
 }
 

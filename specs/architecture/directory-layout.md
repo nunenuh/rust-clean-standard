@@ -1,4 +1,4 @@
-<!-- Updated: 2026-12-13 | Verified-against-code: yes (notes = grown shape; small shape is the rule, no example yet) -->
+<!-- Updated: 2026-12-13 | Verified-against-code: yes (tags = small shape, notes = grown shape) -->
 # Directory layout
 
 The single reference for where every file goes. Rules behind it: ADR-0002 (outer layout),
@@ -94,7 +94,7 @@ folder when it holds more than one thing of a kind or passes ~300 lines. The rul
 
 ## 5. A module: small vs grown
 
-### 5a. Small module: one file per layer
+### 5a. Small module: one file per layer (reference: `modules/tags`)
 
 Only the layers it needs. A module with no table has no `repositories.rs`.
 

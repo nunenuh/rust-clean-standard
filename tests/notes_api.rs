@@ -2,49 +2,14 @@
 
 mod common;
 
-use std::sync::Arc;
-
-use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use chrono::{TimeZone, Utc};
-use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use tower::ServiceExt;
 
-use app::modules::notes::{NotesStore, NotesUseCase};
-use app::router::{self, Modules};
-use app::shared::clock::FixedClock;
-use common::TestDb;
-
-fn app(db: &TestDb) -> Router {
-    let clock = Arc::new(FixedClock(
-        Utc.with_ymd_and_hms(2026, 12, 13, 9, 0, 0).unwrap(),
-    ));
-    router::api(
-        "test".into(),
-        Modules {
-            notes: NotesUseCase::new(NotesStore::new(db.db.clone()), clock),
-        },
-    )
-}
-
-async fn call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
-}
+use common::{TestDb, app, call, get};
 
 fn post(body: Value) -> Request<Body> {
-    Request::post("/v1/notes")
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap()
-}
-
-fn get(uri: &str) -> Request<Body> {
-    Request::get(uri).body(Body::empty()).unwrap()
+    common::post("/v1/notes", body)
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 
 use app::dbase;
-use app::modules::notes;
+use app::modules::{notes, tags};
 use app::platform::config::{self, Mode, Settings};
 use app::platform::{logging, shutdown};
 use app::router::{self, Modules};
@@ -31,8 +31,10 @@ async fn main() {
             tracing::info!("migrations applied");
         }
         Mode::Api => {
+            let clock = Arc::new(SystemClock);
             let modules = Modules {
-                notes: notes::NotesUseCase::new(notes::NotesStore::new(db), Arc::new(SystemClock)),
+                notes: notes::NotesUseCase::new(notes::NotesStore::new(db.clone()), clock.clone()),
+                tags: tags::TagsUseCase::new(tags::TagsStore::new(db), clock),
             };
             let listener = tokio::net::TcpListener::bind(("0.0.0.0", settings.port))
                 .await
