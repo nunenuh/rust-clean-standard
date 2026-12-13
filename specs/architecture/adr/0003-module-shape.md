@@ -1,7 +1,7 @@
 <!-- Updated: 2026-12-13 | Verified-against-code: yes -->
 # ADR-0003: Module shape: apiv1 → usecase → services → repositories / sources
 
-- **Status:** Accepted (2026-12-13)
+- **Status:** Accepted (2026-12-13). Amended by ADR-0009 (named `domain` layer; file-or-folder layers; `usecase/` one file per use case).
 
 ## Context
 Clean architecture and DDD carried into idiomatic Rust: composition, enums and `Result`, not inheritance, exceptions or a trait per class.

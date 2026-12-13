@@ -24,5 +24,6 @@ Older than ~3 months or `no`: re-check against the code before trusting it.
 - ADR-0006: Database access through SeaORM, only in dbase/ and repositories/
 - ADR-0007: Migrations run by their own mode, never by the api
 - ADR-0008: Unit tests in a tests/ folder inside each module
+- ADR-0009: A named domain layer, and a layer is a file until it grows into a folder
 
 Changing a rule = a new ADR that supersedes the old one, plus the code and `tests/boundaries.rs` in the same change.

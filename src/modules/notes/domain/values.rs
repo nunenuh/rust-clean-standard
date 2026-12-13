@@ -1,5 +1,5 @@
-//! Closed allow-lists as enums. An unknown value is rejected at parse time, and every
-//! `match` must cover every case.
+//! Value objects. Closed allow-lists are enums: an unknown value is rejected at parse time,
+//! and every `match` must cover every case.
 
 use serde::{Deserialize, Serialize};
 

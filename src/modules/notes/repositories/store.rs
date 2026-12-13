@@ -6,8 +6,8 @@ use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use uuid::Uuid;
 
 use super::{audit_repository, note_repository};
-use crate::modules::notes::error::NotesError;
-use crate::modules::notes::note::Note;
+use crate::modules::notes::domain::error::NotesError;
+use crate::modules::notes::domain::note::Note;
 
 #[derive(Clone)]
 pub struct NotesStore {

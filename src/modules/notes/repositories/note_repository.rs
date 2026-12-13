@@ -4,8 +4,8 @@ use sea_orm::{ConnectionTrait, DbErr, EntityTrait, QueryOrder, QuerySelect, Set}
 use uuid::Uuid;
 
 use crate::dbase::entity::notes;
-use crate::modules::notes::catalogue::Visibility;
-use crate::modules::notes::note::Note;
+use crate::modules::notes::domain::note::Note;
+use crate::modules::notes::domain::values::Visibility;
 
 pub async fn insert<C: ConnectionTrait>(conn: &C, note: &Note) -> Result<(), DbErr> {
     let row = notes::ActiveModel {

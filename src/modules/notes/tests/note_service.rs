@@ -1,8 +1,8 @@
 use uuid::Uuid;
 
 use super::fixtures::{new_note, now};
-use crate::modules::notes::catalogue::Visibility;
-use crate::modules::notes::error::NotesError;
+use crate::modules::notes::domain::error::NotesError;
+use crate::modules::notes::domain::values::Visibility;
 use crate::modules::notes::services::note_service::{self, MAX_PAGE, MAX_TITLE};
 
 #[test]

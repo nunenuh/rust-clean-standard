@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::modules::notes::error::NotesError;
-use crate::modules::notes::note::{NewNote, Note};
+use crate::modules::notes::domain::error::NotesError;
+use crate::modules::notes::domain::note::{NewNote, Note};
 
 pub const MAX_TITLE: usize = 200;
 pub const MAX_BODY: usize = 10_000;

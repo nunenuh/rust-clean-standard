@@ -3,9 +3,7 @@
 //! `POST /v1/notes`, `GET /v1/notes`, `GET /v1/notes/{id}`.
 
 mod apiv1;
-mod catalogue;
-mod error;
-mod note;
+mod domain;
 mod repositories;
 mod services;
 mod usecase;

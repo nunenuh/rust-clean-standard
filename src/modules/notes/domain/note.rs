@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::modules::notes::catalogue::Visibility;
+use crate::modules::notes::domain::values::Visibility;
 
 /// A stored note.
 #[derive(Debug, Clone, PartialEq, Eq)]

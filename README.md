@@ -17,8 +17,9 @@ src/
   shared/                          envelope · clock (mechanism, no rules)
   modules/
     health/                        flat
-    notes/                         apiv1/ → usecase → services/ → repositories/
-                                   catalogue · error · note · tests/
+    notes/                         apiv1/ → usecase/ → services/ → repositories/
+                                   domain/ (pure center) · tests/
+                                   small module? same names as files: usecase.rs, services.rs, …
 tests/                             boundaries · health · notes_api (real Postgres)
 ```
 

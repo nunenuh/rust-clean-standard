@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::modules::notes::catalogue::Visibility;
-use crate::modules::notes::note::{NewNote, Note};
+use crate::modules::notes::domain::note::{NewNote, Note};
+use crate::modules::notes::domain::values::Visibility;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateNoteRequest {

@@ -10,7 +10,7 @@ Structure is in the ADRs. These are the everyday rules.
 - Store and log ids, not personal content (names, emails, free text) unless the feature needs it.
 
 ## Errors and logs
-- One `thiserror` enum per module; services and stores return it; the handler maps every variant.
+- One `thiserror` enum per module in `domain/error.rs` (or `domain.rs`); services and stores return it; the handler maps every variant.
 - Messages to callers are generic (`invalid request`, `not found`, `internal error`); detail goes to the log.
 - 4xx → `warn`, 5xx → `error`.
 - JSON logs (`tracing`). Context as fields (`note_id = %id`), not inside the message.

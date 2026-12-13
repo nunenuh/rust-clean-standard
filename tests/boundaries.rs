@@ -2,7 +2,9 @@
 //!
 //! Between top-level folders: `modules` → `shared` → `platform`, with `dbase` beside them.
 //! A module never imports another module, and only reaches `dbase` from its `repositories/`.
-//! Inside a module: `apiv1` → `usecase` → `services` → `repositories` / `sources`.
+//! Inside a module: `apiv1` → `usecase` → `services` → `repositories` / `sources`, and every
+//! layer may use `domain`. `domain` is pure: it uses only itself and `shared`, no axum, no SeaORM.
+//! A layer is a file (`usecase.rs`) in a small module and a folder (`usecase/`) once it grows.
 //! Only `dbase/` and a module's `repositories/` use SeaORM.
 //!
 //! Rust's visibility rules keep a module's private parts private; they cannot stop an upward
@@ -27,7 +29,7 @@ enum Home {
 }
 
 /// Rank of a layer inside a module; a file may only use a higher rank or its own part.
-/// Anything not listed (mod.rs, catalogue, error) is the module's own wiring and vocabulary.
+/// Not ranked: `domain` (checked on its own) and the module's `mod.rs`.
 fn rank(part: &str) -> Option<u8> {
     match part {
         "apiv1" | "consumer" => Some(0),
@@ -176,6 +178,18 @@ fn production_code(source: &str) -> String {
         .join("\n")
 }
 
+fn module_name(home: &Home) -> String {
+    match home {
+        Home::Module { name, .. } => name.clone(),
+        _ => String::new(),
+    }
+}
+
+fn uses_axum(code: &str) -> bool {
+    let b = code.as_bytes();
+    (0..b.len()).any(|i| (i == 0 || !is_ident(b[i - 1])) && b[i..].starts_with(b"axum::"))
+}
+
 fn check(from: &Home, to: &Home) -> Result<(), String> {
     use Home::*;
     let ok = match (from, to) {
@@ -184,6 +198,10 @@ fn check(from: &Home, to: &Home) -> Result<(), String> {
         (Dbase, Dbase) => true,
         (Shared, Shared | Platform) => true,
         (Modules, Module { .. } | Modules) => true,
+        (Module { part, .. }, Shared) if part == "domain" => true,
+        (Module { part, .. }, _) if part == "domain" => {
+            matches!(to, Module { name, part: p } if *name == module_name(from) && p == "domain")
+        }
         (Module { .. }, Platform | Shared) => true,
         (Module { part, .. }, Dbase) => part == "repositories",
         (
@@ -240,6 +258,10 @@ fn violations(rel: &str, source: &str) -> Vec<String> {
         found.push(format!(
             "{rel}: uses SeaORM outside dbase/ and repositories/"
         ));
+    }
+    let is_domain = matches!(&from, Home::Module { part, .. } if part == "domain");
+    if is_domain && uses_axum(&code) {
+        found.push(format!("{rel}: domain uses axum"));
     }
     found
 }
@@ -332,7 +354,7 @@ fn downward_imports_pass() {
     let v = violations(
         "modules/notes/usecase.rs",
         "use crate::modules::notes::{services::note_service, repositories::NotesStore};\n\
-         use super::catalogue::Visibility;\nuse crate::shared::Envelope;\nuse crate::platform::config;",
+         use super::domain::values::Visibility;\nuse crate::shared::Envelope;\nuse crate::platform::config;",
     );
     assert!(v.is_empty(), "{v:?}");
     let v = violations(
@@ -356,4 +378,40 @@ fn unit_test_folders_are_not_checked() {
     let source = "use crate::modules::health::apiv1::routes;\nuse sea_orm::DatabaseConnection;";
     assert!(violations("modules/notes/tests/note_service.rs", source).is_empty());
     assert!(!violations("modules/notes/note.rs", source).is_empty());
+}
+
+#[test]
+fn domain_is_pure() {
+    let v = violations(
+        "modules/notes/domain/note.rs",
+        "use crate::modules::notes::services::note_service;\nuse crate::platform::config;\n\
+         use crate::dbase::entity;\nuse sea_orm::Set;\nuse axum::Json;",
+    );
+    assert_eq!(v.len(), 5, "{v:?}");
+    let v = violations(
+        "modules/notes/domain/note.rs",
+        "use crate::modules::notes::domain::values::Visibility;\nuse super::error::NotesError;\n\
+         use crate::shared::clock::Clock;",
+    );
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn every_layer_may_use_domain_and_flat_files_rank_like_folders() {
+    for file in [
+        "modules/notes/apiv1/handler.rs",
+        "modules/notes/usecase/create_note.rs",
+        "modules/notes/services/note_service.rs",
+        "modules/notes/repositories/store.rs",
+        "modules/small/usecase.rs",
+    ] {
+        let module = file.split('/').nth(1).unwrap();
+        let code = format!("use crate::modules::{module}::domain::note::Note;");
+        assert!(violations(file, &code).is_empty(), "{file}");
+    }
+    let v = violations(
+        "modules/small/repositories.rs",
+        "use crate::modules::small::usecase::Small;",
+    );
+    assert_eq!(v.len(), 1, "{v:?}");
 }

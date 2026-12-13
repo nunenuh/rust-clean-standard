@@ -11,7 +11,7 @@ use axum::response::Response;
 use uuid::Uuid;
 
 use super::schemas::{CreateNoteRequest, ListParams, NoteResponse};
-use crate::modules::notes::error::NotesError;
+use crate::modules::notes::domain::error::NotesError;
 use crate::modules::notes::usecase::NotesUseCase;
 use crate::shared::envelope::{Envelope, respond};
 

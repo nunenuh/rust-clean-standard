@@ -6,17 +6,17 @@ Follows ADR-0002 (where), ADR-0003 (shape), ADR-0004 (imports), ADR-0005 (store)
 ## A new module
 1. `src/modules/<name>/mod.rs` with a `//!` comment saying what the context owns.
 2. `pub mod <name>;` in `src/modules/mod.rs`.
-3. Start flat: `apiv1.rs`, `usecase.rs`, `repository.rs` until a second one of a kind appears.
+3. Start flat, one file per layer you need: `apiv1.rs`, `usecase.rs`, `services.rs`, `repositories.rs`, `domain.rs` (ADR-0009).
 4. Routes: export `routes(usecase) -> Router` from `mod.rs`; add the use case to `router::Modules` and merge it in `router::api`; build it in `main.rs`.
 5. Write the first test before the first line of code.
 
 ## Growing into the full shape
-Copy `modules/notes/` as the reference:
+When a layer outgrows its file, turn it into a folder of the same name. `modules/notes/` is the reference:
 1. `apiv1/{mod, handler, schemas}.rs`
-2. `usecase.rs` (struct, built once)
+2. `usecase/mod.rs` (the struct, built once) + one file per use case: `create_note.rs`, `get_note.rs`, …
 3. `services/<x>_service.rs` (pure functions)
 4. `repositories/{store, <table>_repository}.rs`
-5. `catalogue.rs`, `error.rs`, `<domain>.rs`
+5. `domain/{note, values, error}.rs` (pure: no other layer, no axum, no SeaORM)
 6. `tests/{mod, fixtures, <file>}.rs`
 7. `sources/<service>.rs` only when it calls an outside service, with a trait and a fake.
 

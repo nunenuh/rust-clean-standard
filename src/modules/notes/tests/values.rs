@@ -1,4 +1,4 @@
-use crate::modules::notes::catalogue::Visibility;
+use crate::modules::notes::domain::values::Visibility;
 
 #[test]
 fn round_trips_and_rejects_unknown() {
