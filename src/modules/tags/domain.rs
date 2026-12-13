@@ -13,16 +13,16 @@ pub struct TagName(String);
 
 impl TagName {
     /// Trims and lower-cases, then checks.
-    pub fn parse(raw: &str) -> Result<Self, TagRejection> {
+    pub fn parse(raw: &str) -> Result<Self, TagsRejection> {
         let name = raw.trim().to_lowercase();
         if name.is_empty() || name.len() > MAX_NAME {
-            return Err(TagRejection::NameLength);
+            return Err(TagsRejection::NameLength);
         }
         if !name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         {
-            return Err(TagRejection::NameCharacters);
+            return Err(TagsRejection::NameCharacters);
         }
         Ok(Self(name))
     }
@@ -73,7 +73,7 @@ pub struct Tag {
 
 /// Why a request was refused. Each has a stable code for clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum TagRejection {
+pub enum TagsRejection {
     #[error("name must be 1 to {MAX_NAME} characters")]
     NameLength,
     #[error("name may only hold a-z, 0-9 and -")]
@@ -82,12 +82,12 @@ pub enum TagRejection {
     LimitZero,
 }
 
-impl TagRejection {
+impl TagsRejection {
     pub fn code(self) -> &'static str {
         match self {
-            TagRejection::NameLength => "name_length",
-            TagRejection::NameCharacters => "name_characters",
-            TagRejection::LimitZero => "limit_zero",
+            TagsRejection::NameLength => "name_length",
+            TagsRejection::NameCharacters => "name_characters",
+            TagsRejection::LimitZero => "limit_zero",
         }
     }
 }
@@ -95,7 +95,7 @@ impl TagRejection {
 #[derive(Debug, thiserror::Error)]
 pub enum TagsError {
     #[error(transparent)]
-    Rejected(#[from] TagRejection),
+    Rejected(#[from] TagsRejection),
     #[error("tag already exists")]
     Exists,
     #[error(transparent)]

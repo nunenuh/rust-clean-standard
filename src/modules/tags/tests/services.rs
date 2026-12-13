@@ -1,5 +1,5 @@
 use super::fixtures::now;
-use crate::modules::tags::domain::{Color, TagRejection};
+use crate::modules::tags::domain::{Color, TagsRejection};
 use crate::modules::tags::services::{self, MAX_PAGE};
 
 #[test]
@@ -16,6 +16,6 @@ fn page_size_defaults_caps_and_refuses_zero() {
     assert_eq!(services::page_size(Some(10_000)).unwrap(), MAX_PAGE);
     assert_eq!(
         services::page_size(Some(0)).unwrap_err(),
-        TagRejection::LimitZero
+        TagsRejection::LimitZero
     );
 }

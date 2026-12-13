@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::modules::notes::domain::error::NoteRejection;
+use crate::modules::notes::domain::error::NotesRejection;
 
 pub const MAX_TITLE: usize = 200;
 pub const MAX_BODY: usize = 10_000;
@@ -29,13 +29,13 @@ impl NoteId {
 pub struct Title(String);
 
 impl Title {
-    pub fn parse(raw: &str) -> Result<Self, NoteRejection> {
+    pub fn parse(raw: &str) -> Result<Self, NotesRejection> {
         let title = raw.trim();
         if title.is_empty() {
-            return Err(NoteRejection::TitleEmpty);
+            return Err(NotesRejection::TitleEmpty);
         }
         if title.chars().count() > MAX_TITLE {
-            return Err(NoteRejection::TitleTooLong);
+            return Err(NotesRejection::TitleTooLong);
         }
         Ok(Self(title.to_string()))
     }
@@ -50,9 +50,9 @@ impl Title {
 pub struct Body(String);
 
 impl Body {
-    pub fn parse(raw: &str) -> Result<Self, NoteRejection> {
+    pub fn parse(raw: &str) -> Result<Self, NotesRejection> {
         if raw.chars().count() > MAX_BODY {
-            return Err(NoteRejection::BodyTooLong);
+            return Err(NotesRejection::BodyTooLong);
         }
         Ok(Self(raw.to_string()))
     }
@@ -68,10 +68,10 @@ impl Body {
 pub struct TagRef(String);
 
 impl TagRef {
-    pub fn parse(raw: &str) -> Result<Self, NoteRejection> {
+    pub fn parse(raw: &str) -> Result<Self, NotesRejection> {
         let name = raw.trim().to_lowercase();
         if name.is_empty() || name.len() > MAX_TAG {
-            return Err(NoteRejection::TagInvalid);
+            return Err(NotesRejection::TagInvalid);
         }
         Ok(Self(name))
     }

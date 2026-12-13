@@ -9,7 +9,7 @@ use crate::shared::error::InfraError;
 pub struct CounterName(String);
 
 impl CounterName {
-    pub fn parse(raw: &str) -> Result<Self, CounterRejection> {
+    pub fn parse(raw: &str) -> Result<Self, CountersRejection> {
         let ok = (1..=64).contains(&raw.len())
             && raw
                 .chars()
@@ -17,7 +17,7 @@ impl CounterName {
         if ok {
             Ok(Self(raw.to_string()))
         } else {
-            Err(CounterRejection::NameInvalid)
+            Err(CountersRejection::NameInvalid)
         }
     }
 
@@ -34,7 +34,7 @@ pub struct Counter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CounterRejection {
+pub enum CountersRejection {
     #[error("name must be 1 to 64 of a-z, 0-9, - and _")]
     NameInvalid,
     #[error("step must be 1 to 1000")]
@@ -43,12 +43,12 @@ pub enum CounterRejection {
     LimitReached,
 }
 
-impl CounterRejection {
+impl CountersRejection {
     pub fn code(self) -> &'static str {
         match self {
-            CounterRejection::NameInvalid => "name_invalid",
-            CounterRejection::StepInvalid => "step_invalid",
-            CounterRejection::LimitReached => "limit_reached",
+            CountersRejection::NameInvalid => "name_invalid",
+            CountersRejection::StepInvalid => "step_invalid",
+            CountersRejection::LimitReached => "limit_reached",
         }
     }
 }
@@ -56,7 +56,7 @@ impl CounterRejection {
 #[derive(Debug, thiserror::Error)]
 pub enum CountersError {
     #[error(transparent)]
-    Rejected(#[from] CounterRejection),
+    Rejected(#[from] CountersRejection),
     #[error("counter not found")]
     NotFound,
     #[error(transparent)]

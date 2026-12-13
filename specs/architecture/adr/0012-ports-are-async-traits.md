@@ -12,7 +12,7 @@ Outside services (other modules, HTTP APIs, queues, the database ping) must be r
 2. Use cases hold ports as `Arc<dyn Port>`; `main.rs`/`router.rs` pass the real adapter, tests pass a fake.
 3. Port errors are `shared::error::InfraError` unless the caller must react to a specific failure (then a small enum in the module's `domain`).
 4. Sync ports (`Clock`, `Ids`) are plain traits, also behind `Arc<dyn …>`.
-5. The real implementation of an outside-service port lives in `sources` next to the trait; an adapter to another module lives in wiring (ADR-0011).
+5. Where the real adapter lives depends on what it needs. An adapter that needs SeaORM or another module lives in wiring (`router.rs`), because `sources` may use neither: `DbProbe` (Postgres ping for `health::Probe`) and `TagsForNotes` (tags use case for `notes::TagDirectory`, ADR-0011). `sources` holds the port traits, plus adapters to outside services that need neither SeaORM nor another module, e.g. an HTTP client for a third-party API, next to its trait.
 
 ## Consequences
 - One heap allocation per port call; irrelevant next to the I/O it wraps.

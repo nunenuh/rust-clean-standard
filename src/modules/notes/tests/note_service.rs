@@ -1,5 +1,5 @@
 use super::fixtures::{author, id, new_note, now};
-use crate::modules::notes::domain::error::NoteRejection;
+use crate::modules::notes::domain::error::NotesRejection;
 use crate::modules::notes::domain::note::NewNote;
 use crate::modules::notes::domain::values::{Cursor, Visibility};
 use crate::modules::notes::services::note_service::{self, MAX_PAGE, MAX_TAGS};
@@ -25,7 +25,7 @@ fn refuses_too_many_tags() {
     };
     assert_eq!(
         note_service::new_note(input, id(1), author(), now()).unwrap_err(),
-        NoteRejection::TooManyTags
+        NotesRejection::TooManyTags
     );
 }
 
@@ -35,7 +35,7 @@ fn page_size_defaults_caps_and_refuses_zero() {
     assert_eq!(note_service::page_size(Some(10_000)).unwrap(), MAX_PAGE);
     assert_eq!(
         note_service::page_size(Some(0)).unwrap_err(),
-        NoteRejection::LimitZero
+        NotesRejection::LimitZero
     );
 }
 
@@ -57,7 +57,7 @@ fn cursor_round_trips_and_rejects_garbage() {
     ] {
         assert_eq!(
             note_service::decode_cursor(bad).unwrap_err(),
-            NoteRejection::CursorInvalid,
+            NotesRejection::CursorInvalid,
             "{bad}"
         );
     }

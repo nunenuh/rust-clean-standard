@@ -4,7 +4,7 @@
 - **Status:** Accepted (2026-12-13)
 
 ## Decision
-1. Each module has, in `domain`:
+1. Each module has, in `domain`, two enums named after the module (folder name, so plural, in PascalCase): `NotesRejection`/`NotesError`, `TagsRejection`/`TagsError`, `CountersRejection`/`CountersError`, `PricingRejection`/`PricingError`. Below, `<X>` is that name.
    - `<X>Rejection`: a `Copy` enum of everything that is the caller's fault, each with `code() -> &'static str` (stable, snake_case).
    - `<X>Error`: `Rejected(#[from] <X>Rejection)`, `NotFound` / `Exists` / other outcomes, `Infra(#[from] InfraError)`. A module with no infrastructure has no `Infra` (`pricing`).
 2. `shared::error::InfraError` wraps the cause as `#[source] Box<dyn Error + Send + Sync>`. Never `String`: the chain is logged in full (`shared::http::error::into_response`).

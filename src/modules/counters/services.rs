@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::modules::counters::domain::{Counter, CounterRejection};
+use crate::modules::counters::domain::{Counter, CountersRejection};
 
 pub const MAX_VALUE: i64 = 1_000_000;
 pub const MAX_STEP: i64 = 1_000;
@@ -11,13 +11,13 @@ pub fn increment(
     counter: Counter,
     by: i64,
     now: DateTime<Utc>,
-) -> Result<Counter, CounterRejection> {
+) -> Result<Counter, CountersRejection> {
     if !(1..=MAX_STEP).contains(&by) {
-        return Err(CounterRejection::StepInvalid);
+        return Err(CountersRejection::StepInvalid);
     }
     let value = counter.value + by;
     if value > MAX_VALUE {
-        return Err(CounterRejection::LimitReached);
+        return Err(CountersRejection::LimitReached);
     }
     Ok(Counter {
         value,

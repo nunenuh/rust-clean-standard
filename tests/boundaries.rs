@@ -11,8 +11,9 @@
 //! - layers are a closed set: `apiv1`, `usecase`, `services`, `repositories`, `sources`,
 //!   `domain` (and `tests`, the unit-test folder). Any other file name fails.
 //! - `apiv1` → `usecase` → `services` / `repositories` / `sources`; every layer → `domain`.
-//! - `domain` uses only itself and `shared` (not `shared::http`). `services` uses only
-//!   `domain`, itself and `shared` (not `shared::http`). Both: no `platform`, no I/O crates.
+//! - `domain` uses only itself and `shared`. `services` uses only `domain`, itself and
+//!   `shared`. Both: no `platform`, no I/O crates.
+//! - `shared::http` (envelope, extractors, `Principal`) only in `apiv1` (and wiring).
 //! - A layer never imports its module's root (`crate::modules::<m>::X`): go through the layer.
 //!
 //! Crates per layer: SeaORM only in `dbase` and `repositories`; axum never in `usecase`,
@@ -116,8 +117,9 @@ fn check_internal(from: &Home, target: &[String]) -> Result<(), String> {
         (Shared, Shared | Platform) => true,
         (Modules, Module { .. } | Modules) => true,
         (Module { part, .. }, Platform) => !is_pure(part),
+        // `shared::http` (envelope, extractors, `Principal`) is for the HTTP edge only.
         (Module { part, .. }, Shared) => {
-            !(is_pure(part) && target.get(1).map(String::as_str) == Some("http"))
+            part == "apiv1" || target.get(1).map(String::as_str) != Some("http")
         }
         (Module { name, part }, Dbase) => {
             part == "repositories"
@@ -634,6 +636,52 @@ fn crates_per_layer() {
         "modules/notes/repositories/s.rs",
         "use sea_orm::{ConnectionTrait, DbErr};",
     );
+}
+
+#[test]
+fn repositories_and_sources_stay_off_the_web_and_sources_off_seaorm() {
+    assert_fails("modules/notes/repositories/s.rs", "use axum::Json;", 1);
+    assert_fails("modules/notes/sources/x.rs", "use sea_orm::DbErr;", 1);
+    assert_fails("modules/notes/sources/x.rs", "use axum::Json;", 1);
+}
+
+#[test]
+fn only_repositories_use_the_modules_own_entities() {
+    assert_fails(
+        "modules/notes/usecase/a.rs",
+        "use crate::dbase::entity::notes::notes;",
+        1,
+    );
+    assert_fails(
+        "modules/notes/apiv1/h.rs",
+        "use crate::dbase::entity::notes::notes;",
+        1,
+    );
+}
+
+#[test]
+fn shared_and_dbase_never_use_modules() {
+    assert_fails(
+        "shared/money.rs",
+        "use crate::modules::notes::NotesUseCase;",
+        1,
+    );
+    assert_fails(
+        "dbase/mod.rs",
+        "use crate::modules::notes::NotesUseCase;",
+        1,
+    );
+}
+
+#[test]
+fn shared_http_only_in_apiv1() {
+    let code = "use crate::shared::http::auth::Principal;";
+    assert_fails("modules/notes/usecase/a.rs", code, 1);
+    assert_fails("modules/notes/repositories/s.rs", code, 1);
+    assert_fails("modules/notes/sources/x.rs", code, 1);
+    assert_fails("modules/tags/usecase.rs", code, 1);
+    assert_passes("modules/notes/apiv1/h.rs", code);
+    assert_passes("router.rs", code);
 }
 
 #[test]

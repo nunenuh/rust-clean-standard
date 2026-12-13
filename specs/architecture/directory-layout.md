@@ -71,10 +71,10 @@ src/
 | Layer | May use (inside the module) | May use (outside) | Never |
 |---|---|---|---|
 | `apiv1` | usecase, services, repositories, sources, domain | shared (incl. http), platform, axum | SeaORM |
-| `usecase` | services, repositories, sources, domain | shared, platform | axum, SeaORM |
+| `usecase` | services, repositories, sources, domain | shared (not http), platform | axum, SeaORM |
 | `services` | domain | shared (not http) | other layers, platform, axum, SeaORM, I/O |
-| `repositories` | domain | shared, platform, `dbase::entity::<self>`, SeaORM | axum, other modules' tables |
-| `sources` | domain | shared, platform | axum, SeaORM, other modules |
+| `repositories` | domain | shared (not http), platform, `dbase::entity::<self>`, SeaORM | axum, other modules' tables |
+| `sources` | domain | shared (not http), platform | axum, SeaORM, other modules |
 | `domain` | domain | shared (not http) | everything else |
 
 No layer imports its own module root (`crate::modules::<m>::X`); `mod.rs` is for wiring only.
@@ -91,7 +91,7 @@ modules/<name>/
 ├── services.rs         pure rules
 ├── repositories.rs     <Name>Store + private repository fns      (only if it has tables)
 ├── sources.rs          port traits                                (only if it has ports)
-├── domain.rs           values, entities, <Name>Rejection, <Name>Error
+├── domain.rs           values, entities, <Module>Rejection, <Module>Error
 └── tests/
     ├── mod.rs · fixtures.rs
     └── <file>.rs       one per source file tested
@@ -131,7 +131,7 @@ domain.rs        ──▶ domain/{mod.rs, <entity>.rs, values.rs, error.rs}
 apiv1.rs         ──▶ apiv1/{mod.rs, handler.rs, schemas.rs, errors.rs}
 ```
 
-Grow when a file holds more than one thing of a kind or passes ~300 lines.
+Grow when a file holds more than one thing of a kind or passes ~300 lines. Example: `tags` has one entity, one table and one store, so its layers are files; `notes` has an entity plus several values, three repositories plus a store and three use cases, so its layers are folders. The new folder's `mod.rs` must `pub use` what other layers imported from the old file, or those imports change in the same change (`adding-a-module.md`).
 
 ## 6. tests/
 
@@ -139,7 +139,8 @@ Grow when a file holds more than one thing of a kind or passes ~300 lines.
 tests/
 ├── common/mod.rs       TestDb (own database per test, dropped even on failure),
 │                       app(), call(), get(), post(), fakes
-├── boundaries.rs       syn-based architecture rules + self-tests
+├── boundaries.rs       syn-based architecture rules + self-tests; does not scan unit-test
+│                       folders (<module>/tests/ declared by #[cfg(test)] mod tests;)
 ├── health.rs           real TCP server, graceful shutdown
 └── <module>_api.rs     one per module: real router, real Postgres
 ```
@@ -154,7 +155,7 @@ tests/
 | Repository | `<table>_repository.rs`, free functions |
 | Service | `<topic>_service.rs`, free functions |
 | Port | trait named for what it answers: `TagDirectory`, `Probe` |
-| Rejection / error | `<Module>Rejection` (with `code()`), `<Module>Error` |
+| Rejection / error | `<Module>Rejection` (with `code()`), `<Module>Error`: the module name, plural like the folder (`NotesRejection`, `TagsError`) |
 | Entity folder | `dbase/entity/<module>/<table>.rs` |
 | Migration | `mYYYYMMDD_NNNNNN_<what>.rs` |
 | Error code | snake_case, stable: `title_empty`, `not_found` |

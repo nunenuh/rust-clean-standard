@@ -21,7 +21,7 @@ Clean architecture and DDD, the Rust way: bounded contexts as folders, layers in
 
 - **Between folders:** `modules` → `shared` → `platform`; `dbase` → `platform`; wiring → anything.
 - **Between modules:** never directly. The consumer declares a port in `sources`; `router.rs` adapts the provider's use case to it (ADR-0011). Tables have one owner.
-- **Inside a module:** as drawn. `domain` and `services` are pure: no `platform`, no `shared::http`, no axum/SeaORM/I/O.
+- **Inside a module:** as drawn. `domain` and `services` are pure: no `platform`, no axum/SeaORM/I/O. `shared::http` only in `apiv1`.
 - **File or folder:** `usecase.rs` while small, `usecase/` once grown. Same rules (ADR-0009).
 
 ## Who does what
@@ -47,6 +47,21 @@ usecase::create_note
    └─ NotesStore::create(&note)             one txn: notes + note_tags + note_audit
 apiv1: Result<Note, NotesError> → 201 envelope | ApiError → 422 title_empty / unknown_tags / 500 internal
 ```
+
+## Wiring: `modules()` and `Edge` (`router.rs`)
+
+- `modules(db, clock, ids)` builds each module's use case from the pool, clock and ids, and plugs modules into each other's ports. Every module lives here.
+- `Edge` is what the HTTP edge needs that belongs to no module: build `version`, `HttpLimits` (body size, timeout), bearer `ApiTokens`, and the readiness `probe`.
+- `api(edge, modules)` mounts the module routes behind auth and the middleware stack.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| `Principal` | The authenticated caller, `Principal { subject }`, put on the request by the bearer-token layer (`shared::http::auth`). Only `apiv1` handlers take it; they pass `subject` inward as plain data (e.g. `Author`). |
+| Port | A trait in the consumer's `sources`; wiring supplies the adapter (ADR-0011, ADR-0012). |
+| Store | The one struct in `repositories` that owns transactions (ADR-0005). |
+| Small / grown | Layers as files (`tags`) / layers as folders (`notes`) (ADR-0009). |
 
 ## Examples in `src/modules`, smallest first
 

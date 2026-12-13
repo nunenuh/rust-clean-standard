@@ -1,6 +1,6 @@
 use chrono::{TimeZone, Utc};
 
-use crate::modules::counters::domain::{Counter, CounterName, CounterRejection};
+use crate::modules::counters::domain::{Counter, CounterName, CountersRejection};
 use crate::modules::counters::services::{self, MAX_VALUE};
 
 fn counter(value: i64) -> Counter {
@@ -23,14 +23,14 @@ fn refuses_bad_steps_and_overflow() {
     let now = Utc.with_ymd_and_hms(2026, 12, 13, 9, 0, 0).unwrap();
     assert_eq!(
         services::increment(counter(0), 0, now).unwrap_err(),
-        CounterRejection::StepInvalid
+        CountersRejection::StepInvalid
     );
     assert_eq!(
         services::increment(counter(0), 1001, now).unwrap_err(),
-        CounterRejection::StepInvalid
+        CountersRejection::StepInvalid
     );
     assert_eq!(
         services::increment(counter(MAX_VALUE), 1, now).unwrap_err(),
-        CounterRejection::LimitReached
+        CountersRejection::LimitReached
     );
 }

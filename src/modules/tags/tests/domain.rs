@@ -1,4 +1,4 @@
-use crate::modules::tags::domain::{Color, MAX_NAME, TagName, TagRejection};
+use crate::modules::tags::domain::{Color, MAX_NAME, TagName, TagsRejection};
 
 #[test]
 fn color_round_trips_and_rejects_unknown() {
@@ -15,15 +15,15 @@ fn tag_name_is_valid_by_construction() {
         TagName::parse("  Rust-2024 ").unwrap().as_str(),
         "rust-2024"
     );
-    assert_eq!(TagName::parse(" ").unwrap_err(), TagRejection::NameLength);
+    assert_eq!(TagName::parse(" ").unwrap_err(), TagsRejection::NameLength);
     assert_eq!(
         TagName::parse(&"a".repeat(MAX_NAME + 1)).unwrap_err(),
-        TagRejection::NameLength
+        TagsRejection::NameLength
     );
     for bad in ["has space", "émoji", "a_b"] {
         assert_eq!(
             TagName::parse(bad).unwrap_err(),
-            TagRejection::NameCharacters,
+            TagsRejection::NameCharacters,
             "{bad}"
         );
     }

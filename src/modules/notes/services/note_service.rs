@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::modules::notes::domain::error::NoteRejection;
+use crate::modules::notes::domain::error::NotesRejection;
 use crate::modules::notes::domain::note::{NewNote, Note};
 use crate::modules::notes::domain::values::{Author, Body, Cursor, NoteId, TagRef, Title};
 
@@ -17,7 +17,7 @@ pub fn new_note(
     id: NoteId,
     author: Author,
     now: DateTime<Utc>,
-) -> Result<Note, NoteRejection> {
+) -> Result<Note, NotesRejection> {
     let mut tags = input
         .tags
         .iter()
@@ -26,7 +26,7 @@ pub fn new_note(
     tags.sort();
     tags.dedup();
     if tags.len() > MAX_TAGS {
-        return Err(NoteRejection::TooManyTags);
+        return Err(NotesRejection::TooManyTags);
     }
     Ok(Note {
         id,
@@ -40,10 +40,10 @@ pub fn new_note(
 }
 
 /// Missing → default; 0 refused; above the cap → capped.
-pub fn page_size(limit: Option<u64>) -> Result<u64, NoteRejection> {
+pub fn page_size(limit: Option<u64>) -> Result<u64, NotesRejection> {
     match limit {
         None => Ok(DEFAULT_PAGE),
-        Some(0) => Err(NoteRejection::LimitZero),
+        Some(0) => Err(NotesRejection::LimitZero),
         Some(n) => Ok(n.min(MAX_PAGE)),
     }
 }
@@ -68,11 +68,12 @@ pub fn encode_cursor(cursor: Cursor) -> String {
     )
 }
 
-pub fn decode_cursor(raw: &str) -> Result<Cursor, NoteRejection> {
-    let (micros, id) = raw.split_once('.').ok_or(NoteRejection::CursorInvalid)?;
-    let micros: i64 = micros.parse().map_err(|_| NoteRejection::CursorInvalid)?;
-    let created_at = DateTime::from_timestamp_micros(micros).ok_or(NoteRejection::CursorInvalid)?;
-    let id = Uuid::parse_str(id).map_err(|_| NoteRejection::CursorInvalid)?;
+pub fn decode_cursor(raw: &str) -> Result<Cursor, NotesRejection> {
+    let (micros, id) = raw.split_once('.').ok_or(NotesRejection::CursorInvalid)?;
+    let micros: i64 = micros.parse().map_err(|_| NotesRejection::CursorInvalid)?;
+    let created_at =
+        DateTime::from_timestamp_micros(micros).ok_or(NotesRejection::CursorInvalid)?;
+    let id = Uuid::parse_str(id).map_err(|_| NotesRejection::CursorInvalid)?;
     Ok(Cursor {
         created_at,
         id: NoteId::new(id),

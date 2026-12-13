@@ -1,10 +1,10 @@
-//! Everything the module can fail with. `NoteRejection` is the caller's fault and has a
+//! Everything the module can fail with. `NotesRejection` is the caller's fault and has a
 //! stable code; `Infra` keeps the cause for the log (ADR-0014).
 
 use crate::shared::error::InfraError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum NoteRejection {
+pub enum NotesRejection {
     #[error("title is empty")]
     TitleEmpty,
     #[error("title is too long")]
@@ -23,17 +23,17 @@ pub enum NoteRejection {
     CursorInvalid,
 }
 
-impl NoteRejection {
+impl NotesRejection {
     pub fn code(self) -> &'static str {
         match self {
-            NoteRejection::TitleEmpty => "title_empty",
-            NoteRejection::TitleTooLong => "title_too_long",
-            NoteRejection::BodyTooLong => "body_too_long",
-            NoteRejection::TagInvalid => "tag_invalid",
-            NoteRejection::TooManyTags => "too_many_tags",
-            NoteRejection::UnknownTags => "unknown_tags",
-            NoteRejection::LimitZero => "limit_zero",
-            NoteRejection::CursorInvalid => "cursor_invalid",
+            NotesRejection::TitleEmpty => "title_empty",
+            NotesRejection::TitleTooLong => "title_too_long",
+            NotesRejection::BodyTooLong => "body_too_long",
+            NotesRejection::TagInvalid => "tag_invalid",
+            NotesRejection::TooManyTags => "too_many_tags",
+            NotesRejection::UnknownTags => "unknown_tags",
+            NotesRejection::LimitZero => "limit_zero",
+            NotesRejection::CursorInvalid => "cursor_invalid",
         }
     }
 }
@@ -41,7 +41,7 @@ impl NoteRejection {
 #[derive(Debug, thiserror::Error)]
 pub enum NotesError {
     #[error(transparent)]
-    Rejected(#[from] NoteRejection),
+    Rejected(#[from] NotesRejection),
     #[error("note not found")]
     NotFound,
     #[error(transparent)]
